@@ -1,7 +1,3 @@
-/* ═══════════════════════════════════════════════════════════════════════════
-   database.css  —  EPP Lab · MariaDB Database Manager
-   Tipografía: JetBrains Mono (datos) + Syne (UI)
-   ═══════════════════════════════════════════════════════════════════════════ */
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;700&family=Syne:wght@400;500;600;700;800&display=swap');
 
 :root, [data-theme="dark"] {
@@ -56,7 +52,6 @@
 ::-webkit-scrollbar-track { background: var(--db-bg); }
 ::-webkit-scrollbar-thumb { background: var(--db-border2); border-radius: 3px; }
 
-/* Navbar */
 .db-navbar {
   position: fixed; top: 0; left: 0; right: 0; height: 52px;
   background: var(--db-navy);
@@ -102,7 +97,6 @@
 }
 .db-theme-btn:hover { background: rgba(255,255,255,.16); color: #fff; }
 
-/* Sidebar */
 .db-sidebar {
   position: fixed; top: 52px; left: 0;
   width: 220px; height: calc(100vh - 52px);
