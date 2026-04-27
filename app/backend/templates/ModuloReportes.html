@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EPP Lab — Reportes</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/reportes.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-logo">EPP<span>/</span>LAB</div>
+        <div class="nav-sep"></div>
+        <div class="nav-status">
+            <div class="status-dot"></div>
+            <span>Reportes</span>
+        </div>
+        <div class="nav-sep"></div>
+        <span class="nav-badge" id="syncBadge">Cargando</span>
+        <div class="nav-right">
+            <button class="theme-btn" data-theme-icon>☀</button>
+            <button class="btn primary sm" id="btnExport"><i class="bi bi-download me-1"></i> Exportar PDF</button>
+            <a href="/database" class="nav-link">Base de datos →</a>
+            <a href="/" class="nav-link">Dashboard →</a>
+        </div>
+    </nav>
+
+    <main class="main">
+        
+        <div class="card mb">
+            <div class="card-head">
+                <div class="card-title">CALENDARIO SEMANAL</div>
+                <div class="d-flex gap-2 align-items-center">
+                    <button class="btn sm" id="btnWeekPrev">◀ Anterior</button>
+                    <span class="nav-time" id="weekLabel">Semana actual</span>
+                    <button class="btn sm" id="btnWeekNext">Siguiente ▶</button>
+                    <button class="btn sm" id="btnWeekToday">Hoy</button>
+                </div>
+            </div>
+            <div class="card-body p-0">
+                <iframe class="calendar-iframe" src="https://calendar.google.com/calendar/embed?height=400&amp;wkst=2&amp;bgcolor=%23D81B60&amp;ctz=America/Mexico_City&amp;mode=WEEK&amp;src=ZDlsODFjZnQ2b2hqNDZzZzhpcW8wYjJkY29AZ3JvdXAuY2FsZW5kYXIuZ29vZ2xlLmNvbQ&amp;color=%23D81B60" style="border:0;" title="Calendario Semanal"></iframe>
+                
+                <div class="class-selector">
+                    <div class="stat-label mb-2"><i class="bi bi-list-check me-2"></i>Clases de esta semana</div>
+                    <div id="classesList">
+                        <div class="text-center" style="padding:20px;">
+                            <span class="loading"></span> Cargando clases...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="info-panel" id="classPanel" style="display:none;">
+            <div class="stat-label mb-3">CLASE SELECCIONADA</div>
+            <div class="info-grid">
+                <div class="info-item">
+                    <div class="label">Docente</div>
+                    <div class="value" id="infoTeacher">—</div>
+                </div>
+                <div class="info-item">
+                    <div class="label">Carrera</div>
+                    <div class="value" id="infoCareer">—</div>
+                </div>
+                <div class="info-item">
+                    <div class="label">Práctica</div>
+                    <div class="value" id="infoPractice">—</div>
+                </div>
+                <div class="info-item">
+                    <div class="label">Calendario / Lab</div>
+                    <div class="value" id="infoCalendar">—</div>
+                </div>
+                <div class="info-item">
+                    <div class="label">Horario</div>
+                    <div class="value" id="infoSchedule">—</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="g4 mb">
+            <div class="stat-card blue">
+                <div class="stat-label">DETECCIONES</div>
+                <div class="stat-value blue" id="statDetections">0</div>
+            </div>
+            <div class="stat-card ok">
+                <div class="stat-label">CUMPLIMIENTO</div>
+                <div class="stat-value ok" id="statCompliance">0</div>
+            </div>
+            <div class="stat-card warn">
+                <div class="stat-label">ALERTAS</div>
+                <div class="stat-value warn" id="statAlerts">0</div>
+            </div>
+            <div class="stat-card danger">
+                <div class="stat-label">VIOLACIONES</div>
+                <div class="stat-value danger" id="statViolations">0</div>
+            </div>
+        </div>
+
+        <div class="g2 mb">
+            <div class="card">
+                <div class="card-head"><div class="card-title">CUMPLIMIENTO POR CATEGORÍA</div></div>
+                <div class="card-body" id="complianceList">
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-head"><div class="card-title">RESUMEN DIARIO (Por Hora)</div></div>
+                <div class="card-body">
+                    <div class="chart-container">
+                        <canvas id="chartDaily"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card mb">
+            <div class="card-head"><div class="card-title">INCIDENCIAS POR HORARIO</div></div>
+            <div class="card-body">
+                <div class="tbl-wrap">
+                    <table>
+                        <thead id="incidentsHead"></thead>
+                        <tbody id="incidentsBody">
+                            <tr>
+                                <td colspan="6" class="tbl-empty">Selecciona una clase del calendario para ver detalles</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><div class="card-title">TENDENCIA SEMANAL (Cumplimiento %)</div></div>
+            <div class="card-body">
+                <div class="chart-container">
+                    <canvas id="chartWeekly"></canvas>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div id="toasts"></div>
+    
+    <script src="{{ url_for('static', filename='js/utils.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/reportes.js') }}"></script>
+</body>
+</html>

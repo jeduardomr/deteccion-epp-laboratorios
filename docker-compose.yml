@@ -4,6 +4,7 @@ services:
     container_name: epp-db
     restart: unless-stopped
     environment:
+      TZ: America/Mexico_City
       MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
       MARIADB_DATABASE:      ${MARIADB_NAME}
       MARIADB_USER:          ${MARIADB_USER}
@@ -28,6 +29,7 @@ services:
     restart: unless-stopped
     runtime: nvidia
     environment:
+      TZ: America/Mexico_City
       NVIDIA_VISIBLE_DEVICES: all
       DB_HOST:     db
       DB_PORT:     ${MARIADB_PORT}
@@ -64,6 +66,7 @@ services:
     container_name: epp-frontend
     runtime: nvidia
     environment:
+      TZ: America/Mexico_City
       NVIDIA_VISIBLE_DEVICES: all
       API_URL: http://backend:5000
     devices:
