@@ -55,10 +55,11 @@ data_person/
 !models/final/epp_production/model_epp_v26.pt
 !/model_epp_v26.pt
 *model_epp_v26.pt
-*.html
 weights/
 images/
 labels/
+outputs/
+uploads/
 
 # Docker specific (optional, but safe)
 .dockerignore
