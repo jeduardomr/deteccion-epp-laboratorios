@@ -48,7 +48,8 @@ services:
       - /dev/video0:/dev/video0
       - /dev/video1:/dev/video1
     ports:
-      - "5000:5000"
+      - "5000:5000/tcp"
+      - "5000:5000/udp"
     depends_on:
       db:
         condition: service_healthy
