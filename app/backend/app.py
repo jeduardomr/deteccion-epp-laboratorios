@@ -197,33 +197,8 @@ _fps_counter = 0
 _fps_ts = time.time()
 _fps_current = 0
 
-def init_camera_robust():
-    global camera
-    for idx in INDICES_CAMARA:
-        for fourcc_str in FORMATOS_CAM:
-            fourcc = cv2.VideoWriter_fourcc(*fourcc_str)
-            for width, height in RESOLUCIONES_CAM:
-                cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
-                if not cap.isOpened(): continue
-                cap.set(cv2.CAP_PROP_FOURCC, fourcc)
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-                cap.set(cv2.CAP_PROP_FPS, 30)
-                for _ in range(5):
-                    ret, frame = cap.read()
-                    if ret and frame is not None:
-                        camera = cap
-                        return True
-                time.sleep(0.1)
-                cap.release()
-    return False
-
-def get_camera():
-    global camera
-    if camera is None or not camera.isOpened():
-        if init_camera_robust(): return camera
-        return None
-    return camera
+latest_annotated_frame = None
+latest_stats_data = None
 
 def update_last_stats(dets, persons, viols):
     global _fps_counter, _fps_ts, _fps_current
@@ -240,28 +215,87 @@ def update_last_stats(dets, persons, viols):
         last_stats['detections'] = dets
         last_stats['fps'] = _fps_current
 
-def generate_frames():
-    global last_frame, camera, camera_active
-    camera_active = True
-    while camera_active:
-        cap = get_camera()
-        if cap is None:
-            time.sleep(1)
+def camera_worker():
+    global latest_annotated_frame, latest_stats_data
+    
+    os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = 'timeout;2000000'
+    print("[INFO] Iniciando hilo de captura UDP (udp://0.0.0.0:5000)...", flush=True)
+    cap = cv2.VideoCapture("udp://0.0.0.0:5000?fifo_size=5000000&overrun_nonfatal=1", cv2.CAP_FFMPEG)
+    
+    import subprocess
+    ffmpeg_cmd = [
+        'ffmpeg', '-y', '-f', 'rawvideo', '-vcodec', 'rawvideo',
+        '-pix_fmt', 'bgr24', '-s', '640x480', '-r', '20', '-i', '-',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
+        '-tune', 'zerolatency',
+        '-f', 'mpegts', 'udp://10.42.0.1:6000?pkt_size=1316'
+    ]
+    proc = None
+    
+    while True:
+        if not cap.isOpened():
+            print("[WARN] Stream UDP cerrado, reintentando...", flush=True)
+            time.sleep(2)
+            cap.open("udp://0.0.0.0:5000?fifo_size=5000000&overrun_nonfatal=1", cv2.CAP_FFMPEG)
             continue
+            
         ret, frame = cap.read()
-        if not ret:
-            camera = None
+        if not ret or frame is None:
+            time.sleep(0.01)
             continue
-        last_frame = frame.copy()
+            
+        print(f"[DEBUG] Frame recibido! Resolucion: {frame.shape}", flush=True)
+        
         detections = run_inference(frame)
         frame_with_boxes = draw_boxes(frame, detections)
+        
         persons = sum(1 for d in detections if d['class_name'] == 'persona')
         viols = len([d for d in detections if d['is_violation']])
         update_last_stats(detections, persons, viols)
-        ret, jpeg = cv2.imencode('.jpg', frame_with_boxes, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if not ret: continue
+        
+        latest_annotated_frame = frame_with_boxes.copy()
+        
+        global last_frame
+        last_frame = frame.copy()
+        
+        if proc is None or proc.poll() is not None:
+            try:
+                # Actualizar resolucion si es diferente
+                h, w = frame.shape[:2]
+                ffmpeg_cmd[9] = f'{w}x{h}'
+                proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except: pass
+            
+        if proc is not None:
+            try:
+                proc.stdin.write(frame_with_boxes.tobytes())
+            except:
+                proc = None
+
+worker_started = False
+@app.before_request
+def start_worker():
+    global worker_started
+    if not worker_started:
+        worker_started = True
+        worker_thread = threading.Thread(target=camera_worker, daemon=True)
+        worker_thread.start()
+
+def generate_frames():
+    global latest_annotated_frame
+    while True:
+        if latest_annotated_frame is None:
+            time.sleep(0.1)
+            continue
+            
+        # Generar jpeg
+        ret, jpeg = cv2.imencode('.jpg', latest_annotated_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        if not ret: 
+            time.sleep(0.1)
+            continue
+            
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-    if camera is not None: camera.release()
+        time.sleep(0.05)
 
 @app.route('/video_feed')
 def video_feed():
@@ -1345,4 +1379,4 @@ if __name__ == '__main__':
         db.create_all()
         seed_db()
         load_models()
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=True, host='0.0.0.0', port=5000, use_reloader=False)

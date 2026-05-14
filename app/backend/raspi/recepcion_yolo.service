@@ -1,0 +1,17 @@
+[Unit]
+Description=Mostrar Video Procesado con FFplay
+After=graphical.target
+
+[Service]
+User=admin
+Group=admin
+Environment=DISPLAY=:0
+# se debe de cambiar la ruta respectiva al usuario de la raspi
+Environment=XAUTHORITY=/home/admin/.Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStart=/usr/bin/ffplay -fflags nobuffer -flags low_delay -framedrop -alwaysontop -fs udp://@:6000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical.target
