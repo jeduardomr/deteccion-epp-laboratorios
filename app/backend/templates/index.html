@@ -21,7 +21,11 @@
         <span class="nav-badge" id="syncBadge">Flask</span>
         <div class="nav-right">
             <button class="theme-btn" data-theme-icon>☀</button>
-            <span class="nav-time" id="navTime">--:--:--</span>
+            <span class="nav-time" id="navTime">--:--:--</span>           
+            <select id="cameraSourceSelect" class="nav-camera-select">
+                <option value="local">Cámara Local</option>
+                <option value="raspberry">Raspberry Pi</option>
+            </select>
             <a href="/database" class="nav-link">Base de datos →</a>
             <a href="/reportes" class="nav-link">Reportes →</a>
         </div>
@@ -67,7 +71,6 @@
             <div class="page-header">
                 <div>
                     <h1 class="page-title">Detección en tiempo real</h1>
-                    <p class="page-sub">Stream MJPEG desde el contenedor · guardado condicional</p>
                 </div>
             </div>
 
@@ -109,7 +112,6 @@
                             <input type="checkbox" id="chkSaveImages" checked style="display:none;">
                             <span id="chkSaveLabel">Guardar imágenes</span>
                         </label>
-                        <span class="nav-info" id="rtSourceLabel">Cámara del contenedor</span>
                     </div>
                 </div>
 

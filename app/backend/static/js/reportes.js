@@ -6,7 +6,7 @@ let dailyChart, weeklyChart;
 let calendarEvents = {};
 
 document.addEventListener('DOMContentLoaded', () => {
-    document.querySelector('[data-theme-icon]')?.addEventListener('click', () => EPP.theme.toggle());
+    document.querySelector('[data-theme-icon]')?.addEventListener('click', toggleTheme);
     document.getElementById('btnExport')?.addEventListener('click', exportReport);
     document.getElementById('btnWeekPrev')?.addEventListener('click', () => changeWeek(-1));
     document.getElementById('btnWeekNext')?.addEventListener('click', () => changeWeek(1));
@@ -14,6 +14,42 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnClosePanel')?.addEventListener('click', deselectClass);
     loadCurrentWeek();
 });
+
+function toggleTheme() {
+    const html = document.documentElement;
+    const currentTheme = html.getAttribute('data-theme');
+    const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', nextTheme);
+    localStorage.setItem('theme', nextTheme);
+    
+    const themeBtn = document.querySelector('[data-theme-icon]');
+    if (themeBtn) themeBtn.textContent = nextTheme === 'dark' ? '☀' : '☾';
+    
+    updateChartColorsTheme(dailyChart);
+    updateChartColorsTheme(weeklyChart);
+}
+
+function updateChartColorsTheme(chart) {
+    if (!chart) return;
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const textColor = isDark ? '#e8eaf0' : '#111318';
+    const gridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
+    
+    if (chart.options.scales?.x) {
+        chart.options.scales.x.ticks.color = textColor;
+        chart.options.scales.x.grid.color = gridColor;
+        if (chart.options.scales.x.title) chart.options.scales.x.title.color = textColor;
+    }
+    if (chart.options.scales?.y) {
+        chart.options.scales.y.ticks.color = textColor;
+        chart.options.scales.y.grid.color = gridColor;
+        if (chart.options.scales.y.title) chart.options.scales.y.title.color = textColor;
+    }
+    if (chart.options.plugins?.legend?.labels) {
+        chart.options.plugins.legend.labels.color = textColor;
+    }
+    chart.update('none');
+}
 
 function getISOWeek(date) {
     const tmp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -208,16 +244,12 @@ function updateWeekSummary(data) {
     EPP.setText('statCompliance', (data.total_detections - data.total_violations) || 0);
     EPP.setText('statAlerts', data.total_alerts || 0);
     EPP.setText('statViolations', data.total_violations || 0);
-    renderComplianceBars(data.compliance || {});
     renderWeeklyChart();
 }
 
 function renderComplianceBars(compliance) {
     const container = document.getElementById('complianceList');
-    if (!container) {
-        console.error('No se encontró complianceList');
-        return;
-    }
+    if (!container) return;
     
     const items = [
         { key: 'cofia', label: 'Cofia', icon: 'bi-shield-check' },
@@ -225,8 +257,6 @@ function renderComplianceBars(compliance) {
         { key: 'guantes', label: 'Guantes', icon: 'bi-hand-index' },
         { key: 'bata', label: 'Bata', icon: 'bi-shirt' }
     ];
-    
-    console.log('[COMPLIANCE] Datos recibidos:', compliance);
     
     let html = '';
     items.forEach(item => {
@@ -249,7 +279,6 @@ function renderComplianceBars(compliance) {
     });
     
     container.innerHTML = html;
-    console.log('[COMPLIANCE] Renderizado completado');
 }
 
 function renderIncidentsTable(stats, event) {
@@ -273,20 +302,16 @@ function renderIncidentsTable(stats, event) {
 
 function renderDailyChart(hourly) {
     const ctx = document.getElementById('chartDaily')?.getContext('2d');
-    if (!ctx) {
-        console.error('No se encontró chartDaily');
-        return;
-    }
+    if (!ctx) return;
     
     if (dailyChart) {
         dailyChart.destroy();
     }
     
-    console.log('[DAILY CHART] Datos horarios:', hourly);
-    
-    const isDark = EPP.theme.current() === 'dark';
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     const textColor = isDark ? '#e8eaf0' : '#111318';
     const gridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
+    
     const blueColor = getComputedStyle(document.documentElement).getPropertyValue('--blue').trim() || '#0096ff';
     const dangerColor = getComputedStyle(document.documentElement).getPropertyValue('--danger').trim() || '#ef4444';
     
@@ -302,10 +327,6 @@ function renderDailyChart(hourly) {
     const labels = Object.keys(map).sort();
     const detections = labels.map(h => map[h].d);
     const violations = labels.map(h => map[h].v);
-    
-    console.log('[DAILY CHART] Labels:', labels);
-    console.log('[DAILY CHART] Detections:', detections);
-    console.log('[DAILY CHART] Violations:', violations);
     
     dailyChart = new Chart(ctx, {
         type: 'bar',
@@ -332,162 +353,289 @@ function renderDailyChart(hourly) {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
-                legend: { 
-                    labels: { 
-                        color: textColor, 
-                        font: { family: "'Space Mono', monospace", size: 10 } 
-                    } 
-                },
-                tooltip: {
-                    mode: 'index',
-                    intersect: false
+                legend: {
+                    display: true,
+                    position: 'top',
+                    labels: {
+                        color: textColor,
+                        font: {
+                            family: "'Space Mono', monospace",
+                            size: 10
+                        },
+                        padding: 10,
+                        usePointStyle: true
+                    }
                 }
             },
             scales: {
                 x: {
-                    ticks: { 
-                        color: textColor, 
-                        font: { family: "'Space Mono', monospace", size: 9 } 
+                    ticks: {
+                        color: textColor,
+                        font: {
+                            family: "'Space Mono', monospace",
+                            size: 9
+                        }
                     },
-                    grid: { color: gridColor },
+                    grid: {
+                        color: gridColor,
+                        drawBorder: false
+                    },
                     title: {
                         display: true,
                         text: 'Hora del Día',
                         color: textColor,
-                        font: { family: "'Space Mono', monospace", size: 10 }
+                        font: {
+                            family: "'Space Mono', monospace",
+                            size: 10
+                        }
                     }
                 },
                 y: {
                     beginAtZero: true,
-                    ticks: { 
-                        color: textColor, 
-                        font: { family: "'Space Mono', monospace", size: 9 },
+                    ticks: {
+                        color: textColor,
+                        font: {
+                            family: "'Space Mono', monospace",
+                            size: 9
+                        },
                         stepSize: 1
                     },
-                    grid: { color: gridColor },
+                    grid: {
+                        color: gridColor,
+                        drawBorder: false
+                    },
                     title: {
                         display: true,
                         text: 'Cantidad',
                         color: textColor,
-                        font: { family: "'Space Mono', monospace", size: 10 }
+                        font: {
+                            family: "'Space Mono', monospace",
+                            size: 10
+                        }
                     }
                 }
             }
         }
     });
-    
-    console.log('[DAILY CHART] Gráfica renderizada correctamente');
 }
 
 async function renderWeeklyChart() {
     const ctx = document.getElementById('chartWeekly')?.getContext('2d');
     if (!ctx) return;
     if (weeklyChart) weeklyChart.destroy();
+
     try {
         const res = await EPP.apiFetch(`/api/reports/weekly?year=${currentYear}&week=${currentWeek}`);
-        const isDark = EPP.theme.current() === 'dark';
+
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
         const textColor = isDark ? '#e8eaf0' : '#111318';
-        const gridColor = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.08)';
-        const okColor = getComputedStyle(document.documentElement).getPropertyValue('--ok');
-        const dangerColor = getComputedStyle(document.documentElement).getPropertyValue('--danger');
+        const gridColor = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
+        const tooltipBg = isDark ? '#1a1e2a' : '#ffffff';
+        const tooltipBorder = isDark ? '#334155' : '#e2e8f0';
+
+        const okColor = (getComputedStyle(document.documentElement).getPropertyValue('--ok') || '#00e5a0').trim();
+        const dangerColor = (getComputedStyle(document.documentElement).getPropertyValue('--danger') || '#ff4d6d').trim();
+
         weeklyChart = new Chart(ctx, {
             type: 'line',
             data: {
                 labels: res.days || [],
-                datasets: [{
-                    label: 'Cumplimiento (%)',
-                    data: res.compliance || [],
-                    borderColor: okColor,
-                    backgroundColor: okColor + '20',
-                    fill: true,
-                    tension: 0.4,
-                    borderRadius: 4,
-                    pointRadius: 5,
-                    pointHoverRadius: 7
-                }, {
-                    label: 'No Cumplimiento (%)',
-                    data: res.non_compliance || [],
-                    borderColor: dangerColor,
-                    backgroundColor: dangerColor + '20',
-                    fill: true,
-                    tension: 0.4,
-                    borderRadius: 4,
-                    pointRadius: 5,
-                    pointHoverRadius: 7
-                }]
+                datasets: [
+                    {
+                        label: 'Cumplimiento (%)',
+                        data: res.compliance || [],
+                        borderColor: okColor,
+                        backgroundColor: okColor + '30',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 5,
+                        pointHoverRadius: 7,
+                        pointBackgroundColor: okColor,
+                        pointBorderColor: isDark ? '#13161e' : '#ffffff',
+                        pointBorderWidth: 2
+                    },
+                    {
+                        label: 'No Cumplimiento (%)',
+                        data: res.non_compliance || [],
+                        borderColor: dangerColor,
+                        backgroundColor: dangerColor + '30',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointRadius: 5,
+                        pointHoverRadius: 7,
+                        pointBackgroundColor: dangerColor,
+                        pointBorderColor: isDark ? '#13161e' : '#ffffff',
+                        pointBorderWidth: 2
+                    }
+                ]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { labels: { color: textColor, font: { family: "'Space Mono', monospace", size: 10 } } } },
-                scales: {
-                    x: { ticks: { color: textColor, font: { family: "'Space Mono', monospace", size: 9 } }, grid: { color: gridColor } },
-                    y: {
-                        beginAtZero: true, max: 100,
-                        ticks: { color: textColor, font: { family: "'Space Mono', monospace", size: 9 }, callback: function(value) { return value + '%'; } },
-                        grid: { color: gridColor }
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top',
+                        labels: {
+                            color: textColor,
+                            font: {
+                                family: "'Space Mono', monospace",
+                                size: 11,
+                                weight: '500'
+                            },
+                            padding: 15,
+                            usePointStyle: true,
+                            pointStyle: 'circle'
+                        }
+                    },
+                    tooltip: {
+                        enabled: true,
+                        backgroundColor: tooltipBg,
+                        titleColor: textColor,
+                        bodyColor: textColor,
+                        borderColor: tooltipBorder,
+                        borderWidth: 1,
+                        padding: 12,
+                        titleFont: { family: "'Space Mono', monospace", size: 12, weight: '600' },
+                        bodyFont: { family: "'Space Mono', monospace", size: 11 },
+                        displayColors: true,
+                        callbacks: {
+                            label: function(ctx) {
+                                return ctx.dataset.label + ': ' + ctx.parsed.y.toFixed(1) + '%';
+                            }
+                        }
                     }
+                },
+                scales: {
+                    x: {
+                        ticks: {
+                            color: textColor,
+                            font: {
+                                family: "'Space Mono', monospace",
+                                size: 10
+                            },
+                            maxRotation: 45,
+                            minRotation: 45
+                        },
+                        grid: {
+                            color: gridColor,
+                            drawBorder: false
+                        },
+                        title: {
+                            display: true,
+                            text: 'Día de la Semana',
+                            color: textColor,
+                            font: {
+                                family: "'Space Mono', monospace",
+                                size: 11,
+                                weight: '600'
+                            },
+                            padding: { top: 10 }
+                        }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: {
+                            color: textColor,
+                            font: {
+                                family: "'Space Mono', monospace",
+                                size: 10
+                            },
+                            callback: function(value) {
+                                return value + '%';
+                            },
+                            stepSize: 20
+                        },
+                        grid: {
+                            color: gridColor,
+                            drawBorder: false
+                        },
+                        title: {
+                            display: true,
+                            text: 'Porcentaje de Cumplimiento',
+                            color: textColor,
+                            font: {
+                                family: "'Space Mono', monospace",
+                                size: 11,
+                                weight: '600'
+                            },
+                            padding: { bottom: 10 }
+                        }
+                    }
+                },
+                interaction: {
+                    mode: 'index',
+                    intersect: false
                 }
             }
         });
     } catch (e) {
-        console.error('Error renderWeeklyChart:', e);
+        console.error('[WEEKLY CHART] Error:', e);
+        EPP.toast('err', 'Error al cargar gráfica semanal');
     }
 }
 
 async function exportReport() {
-    try {
-        let payload;
-        let filenameHint;
-
-        if (selectedEvent) {
-            payload = {
-                type: 'event',
-                date: selectedEvent.date,
-                start_time: selectedEvent.start,
-                end_time: selectedEvent.end,
-                practice: selectedEvent.practice,
-                teacher: selectedEvent.teacher,
-                career: selectedEvent.career
-            };
-        } else {
-            payload = {
-                type: 'week',
-                year: currentYear,
-                week: currentWeek
-            };
-        }
-
-        const res = await fetch('/api/reports/export', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-
-        if (!res.ok) throw new Error(`Error HTTP: ${res.status}`);
-
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        const disposition = res.headers.get('Content-Disposition');
-        let filename = 'reporte_epp.pdf';
-        if (disposition) {
-            const match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\n]+)/i);
-            if (match) filename = match[1].replace(/"/g, '');
-        } else {
-            filename = selectedEvent 
-                ? `reporte_${selectedEvent.practice}_${selectedEvent.date}.pdf` 
-                : `reporte_semana${currentWeek}_${currentYear}.pdf`;
-        }
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        EPP.toast('ok', 'Reporte exportado correctamente');
-    } catch (e) {
-        console.error(e);
-        EPP.toast('err', 'Error al exportar el reporte');
+  try {
+    let payload;
+    
+    if (selectedEvent) {
+      payload = {
+        type: 'event',
+        date: selectedEvent.date,
+        start_time: selectedEvent.start,
+        end_time: selectedEvent.end,
+        practice: selectedEvent.practice,
+        teacher: selectedEvent.teacher,
+        career: selectedEvent.career
+      };
+    } else {
+      payload = {
+        type: 'week',
+        year: currentYear,
+        week: currentWeek
+      };
     }
+
+    const res = await fetch('/api/reports/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) {
+      const err = await res.json();
+      EPP.toast('err', err.error || 'Error al generar reporte');
+      return;
+    }
+
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    
+    const disposition = res.headers.get('Content-Disposition');
+    let filename = 'reporte_epp.pdf';
+    
+    if (disposition) {
+      const match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\n]+)/i);
+      if (match) {
+        filename = match[1].replace(/"/g, '');
+      }
+    }
+    
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+    
+    EPP.toast('ok', 'Reporte exportado correctamente');
+  } catch (e) {
+    console.error(e);
+    EPP.toast('err', 'Error al exportar el reporte');
+  }
 }

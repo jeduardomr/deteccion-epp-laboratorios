@@ -9,25 +9,22 @@ import streamlit as st
 import numpy as np
 from ultralytics import YOLO
 from collections import defaultdict
+import warnings
 
-# Configuración de página
+warnings.filterwarnings("ignore", category=UserWarning, module="torch")
+warnings.filterwarnings("ignore", message=".*__path__._path.*")
+
 st.set_page_config(
     page_title="EPP Lab — Panel de Captura", 
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# ==========================================
-# CONFIGURACIÓN GLOBAL
-# ==========================================
-# Rutas a modelos (manteniendo tus rutas originales)
 PERSON_MODEL_PATH = "/app/models/yolo26m.pt"
 EPP_MODEL_PATH    = "/app/models/modeloepp_v1.pt"
 
-# Rutas de salida
 BASE_OUTPUT       = Path("/workspaces/deteccioneppalimentarias/data/raw/lab_alimentos/session_lab_alimentos")
 
-# Parámetros de inferencia
 IMGSZ       = 640
 CONF_PERSON = 0.4
 CONF_EPP    = 0.3
@@ -37,7 +34,6 @@ RESOLUCIONES = [
     (160, 120),
 ]
 
-# Definición de clases y colores
 PERSON_NAMES = {0: "persona"}
 EPP_NAMES = {
     1:   "guante",      2:   "no_guante",
@@ -60,13 +56,7 @@ EPP_COLORS = {
     13: (128, 0, 128),    14: (80, 0, 80),
 }
 
-# ==========================================
-# FUNCIONES AUXILIARES
-# ==========================================
-
 def add_timestamp(frame):
-    """Añade marca de tiempo en CDMX (Solo hora, sin texto fijo)"""
-    # Obtener hora actual en CDMX
     tz_cdmx = pytz.timezone('America/Mexico_City')
     now = datetime.now(tz_cdmx)
     timestamp_str = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -74,13 +64,11 @@ def add_timestamp(frame):
     font = cv2.FONT_HERSHEY_SIMPLEX
     (tw, th), _ = cv2.getTextSize(timestamp_str, font, 0.6, 1)
     
-    # Dibujar fondo negro translúcido para legibilidad
     cv2.rectangle(frame, (5, 5), (5 + tw + 8, 5 + th + 8), (0, 0, 0), -1)
     cv2.putText(frame, timestamp_str, (7, 5 + th + 2), font, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
     return frame
 
 def apply_clahe(frame):
-    """Mejora el contraste de la imagen"""
     lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
@@ -88,7 +76,6 @@ def apply_clahe(frame):
     return cv2.cvtColor(cv2.merge((l, a, b)), cv2.COLOR_LAB2BGR)
 
 def draw_detections(frame, results_person, results_epp):
-    """Dibuja las cajas de detección sobre el frame"""
     annotated = frame.copy()
     
     if results_person is not None and len(results_person) > 0:
@@ -119,17 +106,14 @@ def draw_detections(frame, results_person, results_epp):
 
 @st.cache_resource
 def load_models():
-    """Carga los modelos YOLO en memoria"""
     print("Cargando modelos YOLO...")
     model_person = YOLO(PERSON_MODEL_PATH)
     model_epp    = YOLO(EPP_MODEL_PATH)
     return model_person, model_epp
 
-# Carga de modelos global
 model_person, model_epp = load_models()
 
 def init_camera(device_idx, formato):
-    """Inicializa la cámara con los parámetros dados"""
     fourcc_map = {
         'MJPG': cv2.VideoWriter_fourcc('M', 'J', 'P', 'G'),
         'YUYV': cv2.VideoWriter_fourcc('Y', 'U', 'Y', 'V'),
@@ -154,12 +138,10 @@ def init_camera(device_idx, formato):
     return None
 
 def guardar_captura(frame_original, results, clase, is_negative, use_clahe):
-    """Guarda la imagen y las etiquetas en disco"""
     ts        = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
     tipo      = "neg" if is_negative else "pos"
     base_name = f"{clase}{tipo}{ts}"
     
-    # Estructura de directorios: fecha/clase/
     output_dir = BASE_OUTPUT / f"sesion_{datetime.now().strftime('%Y%m%d')}" / clase
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -189,11 +171,6 @@ def guardar_captura(frame_original, results, clase, is_negative, use_clahe):
     
     return original_path, annotated_path, labels_path
 
-# ==========================================
-# INTERFAZ STREAMLIT
-# ==========================================
-
-# Session State
 defaults = {
     'capturando':     False,
     'intervalo':      3,
@@ -217,10 +194,8 @@ defaults = {
 for k, v in defaults.items():
     if k not in st.session_state: st.session_state[k] = v
 
-# Layout Principal
 st.title("🛡️ EPP Lab — Captura y Monitoreo")
 
-# Barra lateral de controles
 with st.sidebar:
     st.header("⚙️ Controles")
     device_idx = st.number_input("Índice de cámara", min_value=0, max_value=10, value=st.session_state.device_idx, step=1)
@@ -268,62 +243,32 @@ with st.sidebar:
     st.metric("Estado", "▶️ ACTIVO" if st.session_state.capturando else "⏸️ PAUSADO", delta_color="normal")
     st.metric("Capturas", st.session_state.contador)
 
-# Columnas principales
 col_video, col_dev = st.columns([2, 1])
 
-# Columna de Video
 with col_video:
     if not st.session_state.camera_ok:
         st.warning("⚠️ Conecta la cámara desde el panel lateral para iniciar.")
     else:
         video_placeholder = st.empty()
 
-# Columna de Desarrollador (Métricas)
 with col_dev:
     st.subheader("📊 Vista de Desarrollador")
     
-    # Métricas de rendimiento (FPS, Latencia)
     m1, m2, m3 = st.columns(3)
     m1.metric("FPS (En Vivo)", f"{st.session_state.fps_display:.1f}")
     m2.metric("Latencia", f"{st.session_state.latency_display:.1f} ms")
     m3.metric("Total Objetos", len(st.session_state.dev_metrics))
 
-    # Tabla de distribución por clase (Simulación de pérdida/comportamiento)
     st.markdown("### Distribución por Clase")
-    
-    # Convertir diccionario a DataFrame para visualización
-    if st.session_state.dev_metrics:
-        data = []
-        for cls_name, stats in st.session_state.dev_metrics.items():
-            avg_conf = stats['total_conf'] / stats['count'] if stats['count'] > 0 else 0
-            data.append({
-                "Clase": cls_name,
-                "Detecciones": stats['count'],
-                "Conf. Promedio": f"{avg_conf:.2%}"
-            })
-        
-        df = pd.DataFrame(data).sort_values(by="Detecciones", ascending=False).reset_index(drop=True)
-        
-        # Estilizar dataframe
-        st.dataframe(
-            df.style.highlight_max(subset=['Detecciones'], color='rgba(255, 100, 100, 0.3)'),
-            use_container_width=True,
-            hide_index=True,
-            height=350
-        )
-    else:
-        st.info("Esperando detecciones...")
+    dev_metrics_placeholder = st.empty()
 
-# ==========================================
-# BUCLE PRINCIPAL
-# ==========================================
 cap = st.session_state.cap
 frame_count = 0
 error_count = 0
 last_time = time.time()
 fps_counter = 0
 
-while True and st.session_state.camera_ok:
+while st.session_state.camera_ok:
     try:
         ret, frame = cap.read()
         if not ret:
@@ -339,7 +284,6 @@ while True and st.session_state.camera_ok:
         error_count = 0
         frame_count += 1
         
-        # Cálculo de FPS y Latencia
         current_time = time.time()
         fps_counter += 1
         if current_time - last_time >= 1.0:
@@ -349,48 +293,63 @@ while True and st.session_state.camera_ok:
 
         start_inf = time.time()
         
-        # Inferencia
-        frame_annotated, results = draw_detections(frame, 
-            model_person(frame, conf=CONF_PERSON, classes=[0], imgsz=IMGSZ, verbose=False, half=True),
-            model_epp(frame, conf=CONF_EPP, imgsz=IMGSZ, verbose=False, half=True)
-        )
+        results_person = model_person(frame, conf=CONF_PERSON, classes=[0], imgsz=IMGSZ, verbose=False, half=True)
+        results_epp    = model_epp(frame, conf=CONF_EPP, imgsz=IMGSZ, verbose=False, half=True)
+        
+        frame_annotated = draw_detections(frame, results_person, results_epp)
         
         latency = (time.time() - start_inf) * 1000
         st.session_state.latency_display = latency
 
-        # Actualizar estadísticas de desarrollador
-        if frame_count % 10 == 0: # Actualizar stats cada 10 frames para rendimiento
+        if frame_count % 10 == 0:
             st.session_state.dev_metrics.clear()
-            
-            res_p, res_e = results
-            if res_p and len(res_p) > 0:
-                for box in res_p[0].boxes:
+            if results_person is not None and len(results_person) > 0:
+                for box in results_person[0].boxes:
                     name = PERSON_NAMES.get(int(box.cls[0]), "persona")
                     st.session_state.dev_metrics[name]['count'] += 1
                     st.session_state.dev_metrics[name]['total_conf'] += box.conf[0].item()
-            
-            if res_e and len(res_e) > 0:
-                for box in res_e[0].boxes:
+            if results_epp is not None and len(results_epp) > 0:
+                for box in results_epp[0].boxes:
                     name = EPP_NAMES.get(int(box.cls[0]), "desconocido")
                     st.session_state.dev_metrics[name]['count'] += 1
                     st.session_state.dev_metrics[name]['total_conf'] += box.conf[0].item()
+            
+            if st.session_state.dev_metrics:
+                data = []
+                for cls_name, stats in st.session_state.dev_metrics.items():
+                    avg_conf = stats['total_conf'] / stats['count'] if stats['count'] > 0 else 0
+                    data.append({
+                        "Clase": cls_name,
+                        "Detecciones": stats['count'],
+                        "Conf. Promedio": f"{avg_conf:.2%}"
+                    })
+                df = pd.DataFrame(data).sort_values(by="Detecciones", ascending=False).reset_index(drop=True)
+                dev_metrics_placeholder.dataframe(
+                    df.style.highlight_max(subset=['Detecciones'], color='rgba(255, 100, 100, 0.3)'),
+                    use_container_width=True,
+                    hide_index=True,
+                    height=350
+                )
+            else:
+                dev_metrics_placeholder.info("Esperando detecciones...")
 
         st.session_state.frame_actual = frame.copy()
-        st.session_state.last_results = results
+        st.session_state.last_results = (results_person, results_epp)
 
-        # Mostrar video
         frame_rgb = cv2.cvtColor(add_timestamp(frame_annotated), cv2.COLOR_BGR2RGB)
         video_placeholder.image(frame_rgb, channels="RGB", use_container_width=True)
 
-        # Captura automática
         if st.session_state.capturando and (time.time() - st.session_state.ultima_captura) >= st.session_state.intervalo:
-            guardar_captura(frame, results, st.session_state.clase, st.session_state.is_negative, st.session_state.use_clahe)
+            guardar_captura(frame, (results_person, results_epp), st.session_state.clase, st.session_state.is_negative, st.session_state.use_clahe)
             st.session_state.ultima_captura = time.time()
             st.session_state.contador += 1
-            # No usar st.toast aquí para no bloquear el loop
 
         time.sleep(0.01)
 
     except Exception as e:
-        st.error(f"Error inesperado: {e}")
+        st.error(f"Error inesperado en el bucle: {e}")
         time.sleep(1)
+
+if not st.session_state.camera_ok:
+    with col_video:
+        st.warning("⚠️ Conecta la cámara desde el panel lateral para iniciar.")

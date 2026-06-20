@@ -9,20 +9,23 @@ import urllib.request
 import ssl
 import io
 import re
+import subprocess
+import gc
 import matplotlib
 from datetime import datetime, timedelta
+from urllib.parse import quote_plus
 from flask import Flask, request, jsonify, render_template, send_from_directory, redirect, Response, send_file
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import func, cast, Date, case
 from reportlab.lib.pagesizes import letter
-from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Image
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from reportlab.platypus import Image
+from weasyprint import HTML
 
 MEXICO_TZ = pytz.timezone('America/Mexico_City')
 
@@ -43,13 +46,13 @@ OUTPUT_FOLDER = os.path.join(BASE_DIR, 'static', 'outputs')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
 
-DB_USER = os.getenv('DB_USER')
-DB_PASSWORD = os.getenv('DB_PASSWORD')
-DB_HOST = os.getenv('DB_HOST')
-DB_PORT = os.getenv('DB_PORT')
-DB_NAME = os.getenv('DB_NAME')
+DB_USER = os.getenv('DB_USER', 'root')
+DB_PASSWORD = os.getenv('DB_PASSWORD', 'password')
+DB_HOST = os.getenv('DB_HOST', 'localhost')
+DB_PORT = os.getenv('DB_PORT', '3306')
+DB_NAME = os.getenv('DB_NAME', 'epp_db')
 
-app.config['SQLALCHEMY_DATABASE_URI'] = f'mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}?charset=utf8mb4'
+app.config['SQLALCHEMY_DATABASE_URI'] = f'mysql+pymysql://{quote_plus(DB_USER)}:{quote_plus(DB_PASSWORD)}@{DB_HOST}:{DB_PORT}/{DB_NAME}?charset=utf8mb4'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_recycle': 280, 'pool_pre_ping': True, 'pool_size': 5, 'max_overflow': 10}
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
@@ -61,6 +64,9 @@ EPP_NAMES = {1: 'guante', 2: 'no_guante', 3: 'gafas', 4: 'no_gafas', 5: 'gorro',
 VIOLATION_CLASSES = {'no_guante', 'no_gafas', 'no_gorro', 'no_bata', 'no_mascarilla', 'no_pantalón', 'no_botas'}
 PERSON_COLOR = (255, 0, 0)
 EPP_COLORS = {1: (0, 0, 200), 2: (0, 100, 200), 3: (0, 200, 0), 4: (0, 150, 150), 5: (200, 0, 200), 6: (150, 0, 150), 7: (200, 200, 0), 8: (100, 100, 0), 9: (200, 0, 100), 10: (150, 0, 80), 11: (0, 165, 255), 12: (0, 100, 200), 13: (128, 0, 128), 14: (80, 0, 80)}
+
+ICAL_CALENDAR_URL = os.getenv('ICAL_CALENDAR_URL', "https://calendar.google.com/calendar/ical/d9l81cft6ohj46sg8iqo0b2dco%40group.calendar.google.com/public/basic.ics")
+FFMPEG_UDP_DEST = os.getenv('FFMPEG_UDP_DEST', 'udp://10.40.0.1:6000?pkt_size=1316')
 
 class ModelConfig(db.Model):
     __tablename__ = 'model_config'
@@ -143,6 +149,21 @@ class TrainingMetric(db.Model):
 
 model_person = None
 model_epp = None
+camera_source = os.getenv('DEFAULT_CAMERA_SOURCE', 'local')
+camera_running = False
+camera_thread = None
+latest_annotated_frame = None
+latest_frame_lock = threading.Lock()
+last_frame = None
+latest_detections = []
+last_stats = {'total_persons': 0, 'violations': 0, 'detections': [], 'fps': 0}
+last_stats_lock = threading.Lock()
+camera_lock = threading.Lock()
+_fps_counter = 0
+_fps_ts = time.time()
+_fps_current = 0
+_frame_count = 0
+_last_memory_cleanup = time.time()
 
 def load_models():
     global model_person, model_epp
@@ -152,24 +173,29 @@ def load_models():
         e = os.path.join(BASE_DIR, 'models', 'modeloepp_v1.pt')
         if os.path.exists(p): model_person = YOLO(p)
         if os.path.exists(e): model_epp = YOLO(e)
-    except Exception:
-        pass
+    except Exception as ex:
+        print(f'[WARN] Modelos no disponibles: {type(ex).__name__}: {ex}')
 
 def run_inference(img_array):
     if model_epp is None or model_person is None: return []
     dets = []
-    results_person = model_person(img_array, conf=0.25, classes=[0], imgsz=640, verbose=False, half=True)
-    if results_person:
-        for box in results_person[0].boxes:
-            x1, y1, x2, y2 = map(float, box.xyxy[0])
-            dets.append({'class_name': 'persona', 'confidence': float(box.conf[0]), 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'is_violation': False, 'model_used': 'yolo26m', 'class_id': 0})
-    results_epp = model_epp(img_array, conf=0.1, imgsz=640, verbose=False, half=True)
-    if results_epp:
-        for box in results_epp[0].boxes:
-            x1, y1, x2, y2 = map(float, box.xyxy[0])
-            cls_id = int(box.cls[0])
-            class_name = EPP_NAMES.get(cls_id, f'class_{cls_id}')
-            dets.append({'class_name': class_name, 'confidence': float(box.conf[0]), 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'is_violation': class_name in VIOLATION_CLASSES, 'model_used': 'modeloepp_v1', 'class_id': cls_id})
+    try:
+        results_person = model_person(img_array, conf=0.25, classes=[0], imgsz=640, verbose=False, half=True)
+        if results_person:
+            for box in results_person[0].boxes:
+                x1, y1, x2, y2 = map(float, box.xyxy[0])
+                dets.append({'class_name': 'persona', 'confidence': float(box.conf[0]), 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'is_violation': False, 'model_used': 'yolo26m', 'class_id': 0})
+        
+        results_epp = model_epp(img_array, conf=0.1, imgsz=640, verbose=False, half=True)
+        if results_epp:
+            for box in results_epp[0].boxes:
+                x1, y1, x2, y2 = map(float, box.xyxy[0])
+                cls_id = int(box.cls[0])
+                class_name = EPP_NAMES.get(cls_id, f'class_{cls_id}')
+                dets.append({'class_name': class_name, 'confidence': float(box.conf[0]), 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'is_violation': class_name in VIOLATION_CLASSES, 'model_used': 'modeloepp_v1', 'class_id': cls_id})
+    except Exception as e:
+        print(f"[INFERENCE ERROR] {e}")
+        return []
     return dets
 
 def draw_boxes(img, dets):
@@ -185,21 +211,6 @@ def draw_boxes(img, dets):
         cv2.putText(out, lbl, (x1 + 3, y1 - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
     return out
 
-INDICES_CAMARA = [0, 1, 2, 3]
-FORMATOS_CAM = ['MJPG', 'YUYV']
-RESOLUCIONES_CAM = [(640, 480), (320, 240), (160, 120)]
-camera = None
-camera_active = False
-last_frame = None
-last_stats = {'total_persons': 0, 'violations': 0, 'detections': [], 'fps': 0}
-last_stats_lock = threading.Lock()
-_fps_counter = 0
-_fps_ts = time.time()
-_fps_current = 0
-
-latest_annotated_frame = None
-latest_stats_data = None
-
 def update_last_stats(dets, persons, viols):
     global _fps_counter, _fps_ts, _fps_current
     _fps_counter += 1
@@ -212,106 +223,316 @@ def update_last_stats(dets, persons, viols):
     with last_stats_lock:
         last_stats['total_persons'] = persons
         last_stats['violations'] = viols
-        last_stats['detections'] = dets
+        last_stats['detections'] = dets[:20]
         last_stats['fps'] = _fps_current
 
-def camera_worker():
-    global latest_annotated_frame, latest_stats_data
-    
-    os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = 'timeout;2000000'
-    print("[INFO] Iniciando hilo de captura UDP (udp://0.0.0.0:5000)...", flush=True)
-    cap = cv2.VideoCapture("udp://0.0.0.0:5000?fifo_size=5000000&overrun_nonfatal=1", cv2.CAP_FFMPEG)
-    
-    import subprocess
-    ffmpeg_cmd = [
-        'ffmpeg', '-y', '-f', 'rawvideo', '-vcodec', 'rawvideo',
-        '-pix_fmt', 'bgr24', '-s', '640x480', '-r', '20', '-i', '-',
-        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
-        '-tune', 'zerolatency',
-        '-f', 'mpegts', 'udp://10.42.0.1:6000?pkt_size=1316'
-    ]
-    proc = None
-    
-    while True:
-        if not cap.isOpened():
-            print("[WARN] Stream UDP cerrado, reintentando...", flush=True)
-            time.sleep(2)
-            cap.open("udp://0.0.0.0:5000?fifo_size=5000000&overrun_nonfatal=1", cv2.CAP_FFMPEG)
-            continue
-            
-        ret, frame = cap.read()
-        if not ret or frame is None:
-            time.sleep(0.01)
-            continue
-            
-        print(f"[DEBUG] Frame recibido! Resolucion: {frame.shape}", flush=True)
-        
-        detections = run_inference(frame)
-        frame_with_boxes = draw_boxes(frame, detections)
-        
-        persons = sum(1 for d in detections if d['class_name'] == 'persona')
-        viols = len([d for d in detections if d['is_violation']])
-        update_last_stats(detections, persons, viols)
-        
-        latest_annotated_frame = frame_with_boxes.copy()
-        
-        global last_frame
-        last_frame = frame.copy()
-        
-        if proc is None or proc.poll() is not None:
-            try:
-                # Actualizar resolucion si es diferente
-                h, w = frame.shape[:2]
-                ffmpeg_cmd[9] = f'{w}x{h}'
-                proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            except: pass
-            
-        if proc is not None:
-            try:
-                proc.stdin.write(frame_with_boxes.tobytes())
-            except:
-                proc = None
+def probe_local_camera():
+    INDICES = [0, 1, 2, 3]
+    FORMATS = ['MJPG', 'YUYV']
+    RESOLUTIONS = [(640, 480), (320, 240), (160, 120)]
+    for idx in INDICES:
+        for fmt in FORMATS:
+            fourcc = cv2.VideoWriter_fourcc(*fmt)
+            for w, h in RESOLUTIONS:
+                cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+                if not cap.isOpened():
+                    cap.release()
+                    continue
+                cap.set(cv2.CAP_PROP_FOURCC, fourcc)
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+                cap.set(cv2.CAP_PROP_FPS, 30)
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                for _ in range(5):
+                    ret, frame = cap.read()
+                    if ret and frame is not None:
+                        return cap
+                cap.release()
+    return None
 
-worker_started = False
-@app.before_request
-def start_worker():
-    global worker_started
-    if not worker_started:
-        worker_started = True
-        worker_thread = threading.Thread(target=camera_worker, daemon=True)
-        worker_thread.start()
+def get_ffmpeg_cmd(w, h):
+    return [
+        'ffmpeg', '-y', '-f', 'rawvideo', '-vcodec', 'rawvideo',
+        '-pix_fmt', 'bgr24', '-s', f'{w}x{h}', '-r', '15', '-i', '-',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
+        '-tune', 'zerolatency', '-f', 'mpegts',
+        FFMPEG_UDP_DEST
+    ]
+
+def camera_worker():
+    global camera_running, latest_annotated_frame, last_frame, latest_detections, _frame_count, _last_memory_cleanup
+    os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = 'timeout;2000000'
+    udp_url = "udp://0.0.0.0:5000?fifo_size=1048576&overrun_nonfatal=1&buffer_size=2048"
+    proc = None
+    cap = None
+
+    try:
+        while camera_running:
+            with camera_lock:
+                current_source = camera_source
+                
+            if cap is None or not cap.isOpened():
+                if current_source == 'local':
+                    cap = probe_local_camera()
+                else:
+                    cap = cv2.VideoCapture(udp_url, cv2.CAP_FFMPEG)
+                    
+                if cap is None or not cap.isOpened():
+                    time.sleep(1.5)
+                    continue
+                    
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                time.sleep(0.05)
+                continue
+            
+            _frame_count += 1
+            if time.time() - _last_memory_cleanup > 30:
+                gc.collect()
+                _last_memory_cleanup = time.time()
+            
+            detections = run_inference(frame)
+            annotated = draw_boxes(frame, detections)
+            
+            with latest_frame_lock:
+                latest_annotated_frame = annotated
+                last_frame = frame
+                latest_detections = detections.copy()
+            
+            persons = sum(1 for d in detections if d['class_name'] == 'persona')
+            viols = len([d for d in detections if d['is_violation']])
+            update_last_stats(detections, persons, viols)
+            
+            h, w = frame.shape[:2]
+            ffmpeg_cmd = get_ffmpeg_cmd(w, h)
+            
+            if proc is None or proc.poll() is not None:
+                if proc:
+                    try: 
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except: pass
+                try: 
+                    proc = subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                except: 
+                    proc = None
+                
+            if proc is not None:
+                try: 
+                    proc.stdin.write(annotated.tobytes())
+                    proc.stdin.flush()
+                except:
+                    try: proc.terminate()
+                    except: pass
+                    proc = None
+            
+            time.sleep(0.066)
+            
+    except Exception as e:
+        print(f"[CAMERA WORKER ERROR] {e}")
+    finally:
+        if cap: cap.release()
+        if proc:
+            try: 
+                proc.terminate()
+                proc.wait(timeout=2)
+            except: pass
+        with latest_frame_lock:
+            latest_annotated_frame = None
+            last_frame = None
+            latest_detections = []
+        camera_running = False
+        gc.collect()
+
+def start_camera_thread():
+    global camera_thread, camera_running
+    if camera_thread and not camera_thread.is_alive():
+        camera_running = False
+        camera_thread = None
+        
+    if camera_running: return
+    
+    with camera_lock: 
+        camera_running = True
+    camera_thread = threading.Thread(target=camera_worker, daemon=True)
+    camera_thread.start()
+
+def stop_camera_thread():
+    global camera_running, camera_thread
+    with camera_lock: 
+        camera_running = False
+    if camera_thread and camera_thread.is_alive():
+        camera_thread.join(timeout=3)
+    camera_thread = None
 
 def generate_frames():
     global latest_annotated_frame
     while True:
-        if latest_annotated_frame is None:
+        with latest_frame_lock:
+            frame_to_encode = latest_annotated_frame
+        
+        if frame_to_encode is None:
             time.sleep(0.1)
             continue
-            
-        # Generar jpeg
-        ret, jpeg = cv2.imencode('.jpg', latest_annotated_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        if not ret: 
+        
+        ret, jpeg = cv2.imencode('.jpg', frame_to_encode, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        if not ret:
             time.sleep(0.1)
             continue
-            
+        
         yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-        time.sleep(0.05)
+        time.sleep(0.04)
 
 @app.route('/video_feed')
 def video_feed():
     return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
+@app.route('/api/start_camera', methods=['POST'])
+def start_camera_api():
+    start_camera_thread()
+    return jsonify({'ok': True})
+
 @app.route('/api/stop_camera', methods=['POST'])
 def stop_camera():
-    global camera_active, camera
-    camera_active = False
-    if camera is not None: camera.release()
+    stop_camera_thread()
     return jsonify({'ok': True})
+
+@app.route('/api/set_camera_source', methods=['POST'])
+def set_camera_source():
+    global camera_source
+    data = request.get_json() or {}
+    source = data.get('source', 'local')
+    if source not in ['local', 'raspberry']:
+        return jsonify({'error': 'Invalid source'}), 400
+    camera_source = source
+    stop_camera_thread()
+    start_camera_thread()
+    return jsonify({'ok': True, 'source': source})
+
+@app.route('/api/latest_stats')
+def latest_stats():
+    with last_stats_lock:
+        return jsonify(last_stats.copy())
+
+@app.route('/api/save_current', methods=['POST'])
+def save_current():
+    with latest_frame_lock:
+        frame_to_save = last_frame.copy() if last_frame is not None else None
+        dets = latest_detections.copy()
+    
+    if frame_to_save is None:
+        return jsonify({'error': 'No hay frame disponible'}), 400
+    
+    save_images = request.json.get('save_images', True) if request.is_json else True
+    source = request.json.get('source', 'camara') if request.is_json else 'camara'
+    
+    try:
+        t0 = time.time()
+        img_out = draw_boxes(frame_to_save, dets)
+        dur = int((time.time() - t0) * 1000)
+        
+        persons = sum(1 for d in dets if d['class_name'] == 'persona')
+        viols = [d for d in dets if d['is_violation']]
+        
+        in_path_rel = None
+        out_path_rel = None
+        
+        if save_images:
+            ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+            in_path = os.path.join(UPLOAD_FOLDER, f'in_{ts}.jpg')
+            out_path = os.path.join(OUTPUT_FOLDER, f'out_{ts}.jpg')
+            cv2.imwrite(in_path, frame_to_save)
+            cv2.imwrite(out_path, img_out)
+            in_path_rel = f'static/uploads/in_{ts}.jpg'
+            out_path_rel = f'static/outputs/out_{ts}.jpg'
+        
+        ses = Session(source=source, image_path=in_path_rel, output_path=out_path_rel, 
+                     duration_ms=dur, total_persons=persons, total_epp_ok=max(0, persons - len(viols)))
+        db.session.add(ses)
+        db.session.flush()
+        
+        for d in dets:
+            db.session.add(Detection(session_id=ses.id, model_used=d['model_used'], 
+                                    class_name=d['class_name'], confidence=d['confidence'],
+                                    x1=d['x1'], y1=d['y1'], x2=d['x2'], y2=d['y2'], 
+                                    is_violation=d['is_violation']))
+        for v in viols:
+            db.session.add(Alert(session_id=ses.id, alert_type=v['class_name'], severity='danger'))
+        
+        db.session.commit()
+        return jsonify({'session_id': ses.id, 'saved': True})
+    
+    except Exception as e:
+        db.session.rollback()
+        print(f"[SAVE] Error guardando frame: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/detect', methods=['POST'])
+def detect():
+    t0 = time.time()
+    if 'image' not in request.files: return jsonify({'error': 'No imagen recibida'}), 400
+    img = cv2.imdecode(np.frombuffer(request.files['image'].read(), np.uint8), cv2.IMREAD_COLOR)
+    if img is None: return jsonify({'error': 'Imagen inválida o corrupta'}), 400
+    
+    save_images = request.form.get('save_images', 'true').lower() != 'false'
+    source = request.form.get('source', 'upload')
+    
+    if model_epp is None and model_person is None:
+        return jsonify({'warning': 'Modelos no cargados', 'models_loaded': False, 'detections': [], 'total_persons': 0, 'violations': 0, 'duration_ms': int((time.time() - t0) * 1000)}), 200
+        
+    dets = run_inference(img)
+    img_out = draw_boxes(img, dets)
+    dur = int((time.time() - t0) * 1000)
+    
+    persons = sum(1 for d in dets if d['class_name'] == 'persona')
+    viols = [d for d in dets if d['is_violation']]
+    
+    in_path_rel = None
+    out_path_rel = None
+    if save_images:
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        in_path = os.path.join(UPLOAD_FOLDER, f'in_{ts}.jpg')
+        out_path = os.path.join(OUTPUT_FOLDER, f'out_{ts}.jpg')
+        cv2.imwrite(in_path, img)
+        cv2.imwrite(out_path, img_out)
+        in_path_rel = f'static/uploads/in_{ts}.jpg'
+        out_path_rel = f'static/outputs/out_{ts}.jpg'
+    
+    ses = Session(source=source, image_path=in_path_rel, output_path=out_path_rel, duration_ms=dur, total_persons=persons, total_epp_ok=max(0, persons - len(viols)))
+    db.session.add(ses)
+    db.session.flush()
+    
+    for d in dets:
+        db.session.add(Detection(session_id=ses.id, model_used=d['model_used'], class_name=d['class_name'], confidence=d['confidence'], x1=d['x1'], y1=d['y1'], x2=d['x2'], y2=d['y2'], is_violation=d['is_violation']))
+    for v in viols:
+        db.session.add(Alert(session_id=ses.id, alert_type=v['class_name'], severity='danger'))
+        
+    db.session.commit()
+    
+    ret, buffer = cv2.imencode('.jpg', img_out, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    b64 = base64.b64encode(buffer).decode() if ret else ""
+    
+    return jsonify({
+        'session_id': ses.id, 
+        'detections': dets, 
+        'duration_ms': dur, 
+        'total_persons': persons, 
+        'violations': len(viols), 
+        'saved_images': save_images, 
+        'output_image': f'image/jpeg;base64,{b64}'
+    })
 
 @app.route('/api/stats')
 def stats():
-    avg_conf = db.session.query(db.func.avg(Detection.confidence)).scalar() or 0
-    return jsonify({'total_detections': Detection.query.count(), 'total_sessions': Session.query.count(), 'total_violations': Detection.query.filter_by(is_violation=True).count(), 'total_alerts': Alert.query.count(), 'unresolved_alerts': Alert.query.filter_by(resolved=False).count(), 'avg_confidence': round(float(avg_conf), 4)})
+    avg_conf = db.session.query(func.avg(Detection.confidence)).scalar() or 0
+    return jsonify({
+        'total_detections': Detection.query.count(), 
+        'total_sessions': Session.query.count(), 
+        'total_violations': Detection.query.filter_by(is_violation=True).count(), 
+        'total_alerts': Alert.query.count(), 
+        'unresolved_alerts': Alert.query.filter_by(resolved=False).count(), 
+        'avg_confidence': round(float(avg_conf), 4)
+    })
 
 @app.route('/api/detections', methods=['GET'])
 def detections_read():
@@ -560,7 +781,7 @@ def model_update(rid):
     try:
         for field in ['name', 'weights_path', 'conf_threshold', 'iou_threshold', 'img_size']:
             if field in d: setattr(rec, field, d[field])
-        rec.updated_at = datetime.utcnow()
+        rec.updated_at = get_mexico_time()
         db.session.commit()
         return jsonify({'ok': True, 'data': rec.to_dict()})
     except Exception as e:
@@ -603,149 +824,39 @@ def config_compat():
 def config_update_compat(cid):
     return model_update(cid)
 
-@app.route('/api/latest_stats')
-def latest_stats():
-    with last_stats_lock:
-        return jsonify(last_stats)
-
-@app.route('/api/save_current', methods=['POST'])
-def save_current():
-    global last_frame
-    if last_frame is None: return jsonify({'error': 'No hay frame disponible'}), 400
-    save_images = request.json.get('save_images', True) if request.is_json else True
-    source = request.json.get('source', 'camara') if request.is_json else 'camara'
-    frame_to_save = last_frame.copy()
-    dets = run_inference(frame_to_save)
-    img_out = draw_boxes(frame_to_save, dets)
-    persons = sum(1 for d in dets if d['class_name'] == 'persona')
-    viols = [d for d in dets if d['is_violation']]
-    in_path_rel = None
-    out_path_rel = None
-    if save_images:
-        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-        in_path = os.path.join(UPLOAD_FOLDER, f'in_{ts}.jpg')
-        out_path = os.path.join(OUTPUT_FOLDER, f'out_{ts}.jpg')
-        cv2.imwrite(in_path, frame_to_save)
-        cv2.imwrite(out_path, img_out)
-        in_path_rel = f'static/uploads/in_{ts}.jpg'
-        out_path_rel = f'static/outputs/out_{ts}.jpg'
-    ses = Session(source=source, image_path=in_path_rel, output_path=out_path_rel, duration_ms=0, total_persons=persons, total_epp_ok=max(0, persons - len(viols)))
-    db.session.add(ses)
-    db.session.flush()
-    for d in dets:
-        db.session.add(Detection(session_id=ses.id, model_used=d['model_used'], class_name=d['class_name'], confidence=d['confidence'], x1=d['x1'], y1=d['y1'], x2=d['x2'], y2=d['y2'], is_violation=d['is_violation']))
-    for v in viols:
-        db.session.add(Alert(session_id=ses.id, alert_type=v['class_name'], severity='danger'))
-    db.session.commit()
-    return jsonify({'session_id': ses.id, 'saved': True})
-
-@app.route('/api/detect', methods=['POST'])
-def detect():
-    t0 = time.time()
-    if 'image' not in request.files: return jsonify({'error': 'No imagen recibida'}), 400
-    img = cv2.imdecode(np.frombuffer(request.files['image'].read(), np.uint8), cv2.IMREAD_COLOR)
-    if img is None: return jsonify({'error': 'Imagen inválida o corrupta'}), 400
-    save_images = request.form.get('save_images', 'true').lower() != 'false'
-    source = request.form.get('source', 'upload')
-    if model_epp is None and model_person is None:
-        return jsonify({'warning': 'Modelos no cargados — coloca los .pt en models/', 'models_loaded': False, 'detections': [], 'total_persons': 0, 'violations': 0, 'duration_ms': int((time.time() - t0) * 1000)}), 200
-    dets = run_inference(img)
-    img_out = draw_boxes(img, dets)
-    dur = int((time.time() - t0) * 1000)
-    persons = sum(1 for d in dets if d['class_name'] == 'persona')
-    viols = [d for d in dets if d['is_violation']]
-    in_path_rel = None
-    out_path_rel = None
-    if save_images:
-        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-        in_path = os.path.join(UPLOAD_FOLDER, f'in_{ts}.jpg')
-        out_path = os.path.join(OUTPUT_FOLDER, f'out_{ts}.jpg')
-        cv2.imwrite(in_path, img)
-        cv2.imwrite(out_path, img_out)
-        in_path_rel = f'static/uploads/in_{ts}.jpg'
-        out_path_rel = f'static/outputs/out_{ts}.jpg'
-    else:
-        tmp_path = os.path.join(OUTPUT_FOLDER, '_tmp_preview.jpg')
-        cv2.imwrite(tmp_path, img_out)
-        out_path = tmp_path
-    ses = Session(source=source, image_path=in_path_rel, output_path=out_path_rel, duration_ms=dur, total_persons=persons, total_epp_ok=max(0, persons - len(viols)))
-    db.session.add(ses)
-    db.session.flush()
-    for d in dets:
-        db.session.add(Detection(session_id=ses.id, model_used=d['model_used'], class_name=d['class_name'], confidence=d['confidence'], x1=d['x1'], y1=d['y1'], x2=d['x2'], y2=d['y2'], is_violation=d['is_violation']))
-    for v in viols:
-        db.session.add(Alert(session_id=ses.id, alert_type=v['class_name'], severity='danger'))
-    db.session.commit()
-    with open(out_path, 'rb') as f: b64 = base64.b64encode(f.read()).decode()
-    if not save_images and os.path.exists(out_path): os.remove(out_path)
-    return jsonify({'session_id': ses.id, 'detections': dets, 'duration_ms': dur, 'total_persons': persons, 'violations': len(viols), 'saved_images': save_images, 'output_image': f'image/jpeg;base64,{b64}'})
-
-ICAL_CALENDAR_URL = "https://calendar.google.com/calendar/ical/d9l81cft6ohj46sg8iqo0b2dco%40group.calendar.google.com/public/basic.ics"
 DIAS_SEMANA_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
 
 def fetch_ical_events_by_range(url, start_date, end_date):
     try:
         ssl_context = ssl.create_default_context()
         req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        
         with urllib.request.urlopen(req, context=ssl_context, timeout=10) as response:
             ical_data = response.read().decode('utf-8')
-        
         ical_data = re.sub(r'\r\n[ \t]', '', ical_data)
-        
         calendar_name = "Laboratorio"
         match_cal_name = re.search(r'X-WR-CALNAME:(.+)', ical_data)
-        if match_cal_name:
-            calendar_name = match_cal_name.group(1).strip()
-
+        if match_cal_name: calendar_name = match_cal_name.group(1).strip()
         events = []
         current_event = {}
         mexico_tz = pytz.timezone('America/Mexico_City')
-        
         for line in ical_data.split('\n'):
             line = line.strip()
-            
             if line.startswith('BEGIN:VEVENT'):
-                current_event = {
-                    'start_time': '--:--',
-                    'end_time': '--:--',
-                    'calendar_name': calendar_name,
-                    'summary': '',
-                    'description': '',
-                    'teacher': 'No asignado',
-                    'career': 'No especificada',
-                    'practice_name': '',
-                    'location': ''
-                }
-                
+                current_event = {'start_time': '--:--', 'end_time': '--:--', 'calendar_name': calendar_name, 'summary': '', 'description': '', 'teacher': 'No asignado', 'career': 'No especificada', 'practice_name': '', 'location': ''}
             elif line.startswith('END:VEVENT'):
                 if current_event.get('date'):
                     try:
                         dt_str = current_event['date']
-                        if 'T' in dt_str:
-                            event_date = datetime.strptime(dt_str.split('T')[0], '%Y%m%d').date()
-                        else:
-                            event_date = datetime.strptime(dt_str, '%Y%m%d').date()
-                        
+                        event_date = datetime.strptime(dt_str.split('T')[0] if 'T' in dt_str else dt_str, '%Y%m%d').date()
                         if start_date <= event_date <= end_date:
-                            if not current_event.get('practice_name'):
-                                current_event['practice_name'] = current_event.get('summary', 'Sin título')
+                            current_event['practice_name'] = current_event.get('summary', 'Sin título')
                             events.append(current_event.copy())
-                    except Exception as e:
-                        print(f"[CALENDAR] Error fecha '{current_event.get('date', '')}': {e}")
-                        if current_event.get('date'):
-                            events.append(current_event.copy())
-
-            elif line.startswith('SUMMARY:'):
-                current_event['summary'] = line.split(':', 1)[1].strip()
-                
+                    except:
+                        if current_event.get('date'): events.append(current_event.copy())
+            elif line.startswith('SUMMARY:'): current_event['summary'] = line.split(':', 1)[1].strip()
             elif line.startswith('DTSTART;VALUE=DATE:'):
                 val = line.split(':', 1)[1].strip()
-                if len(val) >= 8:
-                    current_event['date'] = val[:8]
-                    current_event['start_time'] = '--:--'
-                    current_event['end_time'] = '--:--'
-
+                if len(val) >= 8: current_event['date'] = val[:8]; current_event['start_time'] = '--:--'; current_event['end_time'] = '--:--'
             elif line.startswith('DTSTART:') and 'VALUE=DATE' not in line:
                 try:
                     raw = line.split(':', 1)[1].strip()
@@ -755,28 +866,22 @@ def fetch_ical_events_by_range(url, start_date, end_date):
                         if len(dt_part) > 1 and len(dt_part[1]) >= 4:
                             naive_dt = datetime.strptime(f"{dt_part[0]}T{dt_part[1][:6]}", '%Y%m%dT%H%M%S')
                             utc_dt = pytz.utc.localize(naive_dt)
-                            mexico_dt = utc_dt.astimezone(mexico_tz)
-                            current_event['start_time'] = mexico_dt.strftime('%H:%M')
+                            current_event['start_time'] = utc_dt.astimezone(mexico_tz).strftime('%H:%M')
                     else:
                         left, right = line.split(':', 1)
                         right = right.strip()
                         is_utc = 'TZID=UTC' in left or 'TZID=GMT' in left
-                        
                         if 'T' in right:
                             dt_part = right.split('T')
                             current_event['date'] = dt_part[0]
                             if len(dt_part) > 1 and len(dt_part[1]) >= 4:
                                 h, m = int(dt_part[1][:2]), int(dt_part[1][2:4])
-                                
                                 if is_utc:
                                     naive_dt = datetime.strptime(f"{dt_part[0]}T{dt_part[1][:6]}", '%Y%m%dT%H%M%S')
                                     utc_dt = pytz.utc.localize(naive_dt)
-                                    mexico_dt = utc_dt.astimezone(mexico_tz)
-                                    current_event['start_time'] = mexico_dt.strftime('%H:%M')
-                                else:
-                                    current_event['start_time'] = f"{h:02d}:{m:02d}"
+                                    current_event['start_time'] = utc_dt.astimezone(mexico_tz).strftime('%H:%M')
+                                else: current_event['start_time'] = f"{h:02d}:{m:02d}"
                 except: pass
-
             elif line.startswith('DTEND:') and 'VALUE=DATE' not in line:
                 try:
                     raw = line.split(':', 1)[1].strip()
@@ -785,49 +890,33 @@ def fetch_ical_events_by_range(url, start_date, end_date):
                         if len(dt_part) > 1 and len(dt_part[1]) >= 4:
                             naive_dt = datetime.strptime(f"{dt_part[0]}T{dt_part[1][:6]}", '%Y%m%dT%H%M%S')
                             utc_dt = pytz.utc.localize(naive_dt)
-                            mexico_dt = utc_dt.astimezone(mexico_tz)
-                            current_event['end_time'] = mexico_dt.strftime('%H:%M')
+                            current_event['end_time'] = utc_dt.astimezone(mexico_tz).strftime('%H:%M')
                     else:
                         left, right = line.split(':', 1)
                         right = right.strip()
                         is_utc = 'TZID=UTC' in left or 'TZID=GMT' in left
-                        
                         if 'T' in right:
                             dt_part = right.split('T')
                             if len(dt_part) > 1 and len(dt_part[1]) >= 4:
                                 h, m = int(dt_part[1][:2]), int(dt_part[1][2:4])
-                                
                                 if is_utc:
                                     naive_dt = datetime.strptime(f"{dt_part[0]}T{dt_part[1][:6]}", '%Y%m%dT%H%M%S')
                                     utc_dt = pytz.utc.localize(naive_dt)
-                                    mexico_dt = utc_dt.astimezone(mexico_tz)
-                                    current_event['end_time'] = mexico_dt.strftime('%H:%M')
-                                else:
-                                    current_event['end_time'] = f"{h:02d}:{m:02d}"
+                                    current_event['end_time'] = utc_dt.astimezone(mexico_tz).strftime('%H:%M')
+                                else: current_event['end_time'] = f"{h:02d}:{m:02d}"
                 except: pass
-
-            elif line.startswith('LOCATION:'):
-                current_event['location'] = line.split(':', 1)[1].strip()
-
+            elif line.startswith('LOCATION:'): current_event['location'] = line.split(':', 1)[1].strip()
             elif line.startswith('DESCRIPTION:'):
                 desc = line.split(':', 1)[1]
                 current_event['description'] = desc
-                
                 clean_desc = re.sub(r'<[^>]+>', ' ', desc).strip()
                 clean_desc = re.sub(r'\s+', ' ', clean_desc)
-                
-                docente_match = re.search(r'Docente:\s*(.*?)(?:Carrera:|Práctica:|Nombre de la práctica:|Ubicación:|Enlace:|$)', clean_desc, re.IGNORECASE)
-                if docente_match:
-                    current_event['teacher'] = docente_match.group(1).strip()
-                
-                carrera_match = re.search(r'Carrera:\s*(.*?)(?:Docente:|Práctica:|Nombre de la práctica:|Ubicación:|Enlace:|$)', clean_desc, re.IGNORECASE)
-                if carrera_match:
-                    current_event['career'] = carrera_match.group(1).strip()
-
-                practica_match = re.search(r'(?:Nombre de la práctica|Práctica):\s*(.*?)(?:Docente:|Carrera:|Ubicación:|Enlace:|$)', clean_desc, re.IGNORECASE)
-                if practica_match:
-                    current_event['practice_name'] = practica_match.group(1).strip()
-
+                match = re.search(r'Docente:\s*(.*?)(?:Carrera:|Práctica:|Nombre de la práctica:|Ubicación:|Enlace:|$)', clean_desc, re.IGNORECASE)
+                if match: current_event['teacher'] = match.group(1).strip()
+                match = re.search(r'Carrera:\s*(.*?)(?:Docente:|Práctica:|Nombre de la práctica:|Ubicación:|Enlace:|$)', clean_desc, re.IGNORECASE)
+                if match: current_event['career'] = match.group(1).strip()
+                match = re.search(r'(?:Nombre de la práctica|Práctica):\s*(.*?)(?:Docente:|Carrera:|Ubicación:|Enlace:|$)', clean_desc, re.IGNORECASE)
+                if match: current_event['practice_name'] = match.group(1).strip()
         return events
     except Exception as e:
         print(f"[CALENDAR] Error fetching iCal: {e}")
@@ -840,29 +929,14 @@ def calendar_week_data():
     if not year or not week:
         iso = datetime.now().isocalendar()
         year, week = iso[0], iso[1]
-    
     first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
     last_day = first_day + timedelta(days=6)
     events = fetch_ical_events_by_range(ICAL_CALENDAR_URL, first_day, last_day)
-    
     days_data = {}
     for i in range(7):
         curr = first_day + timedelta(days=i)
         ds = curr.strftime('%Y-%m-%d')
-        days_data[ds] = {
-            'date': curr.strftime('%d/%m/%Y'), 
-            'day_name': curr.strftime('%A'), 
-            'events': [{
-                'summary': e.get('summary','Sin título'), 
-                'teacher': e.get('teacher','Docente no asignado'),
-                'career': e.get('career','Carrera no especificada'),
-                'calendar_name': e.get('calendar_name','Laboratorio'),
-                'practice_name': e.get('summary','Sin título'), 
-                'start_time': e.get('start_time','--:--'),
-                'end_time': e.get('end_time','--:--'), 
-                'date': ds
-            } for e in events if e.get('date') == curr.strftime('%Y%m%d')]
-        }
+        days_data[ds] = {'date': curr.strftime('%d/%m/%Y'), 'day_name': curr.strftime('%A'), 'events': [{'summary': e.get('summary','Sin título'), 'teacher': e.get('teacher','Docente no asignado'), 'career': e.get('career','Carrera no especificada'), 'calendar_name': e.get('calendar_name','Laboratorio'), 'practice_name': e.get('summary','Sin título'), 'start_time': e.get('start_time','--:--'), 'end_time': e.get('end_time','--:--'), 'date': ds} for e in events if e.get('date') == curr.strftime('%Y%m%d')]}
     return jsonify({'success': True, 'days': days_data})
 
 @app.route('/api/reports/week-summary')
@@ -870,20 +944,25 @@ def reports_week_summary():
     year = request.args.get('year', type=int)
     week = request.args.get('week', type=int)
     if not year or not week:
-        iso  = datetime.now().isocalendar()
+        iso = datetime.now().isocalendar()
         year, week = iso[0], iso[1]
     first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
     last_day = first_day + timedelta(days=6)
-    total_detections = db.session.query(func.count(Detection.id)).join(Session).filter(cast(Session.timestamp, Date)  >= first_day, cast(Session.timestamp, Date)  <= last_day).scalar() or 0
-    total_violations = db.session.query(func.count(Detection.id)).join(Session).filter(cast(Session.timestamp, Date)  >= first_day, cast(Session.timestamp, Date)  <= last_day, Detection.is_violation == True).scalar() or 0
-    total_alerts = db.session.query(func.count(Alert.id)).join(Session).filter(cast(Session.timestamp, Date)  >= first_day, cast(Session.timestamp, Date)  <= last_day).scalar() or 0
+    
+    start_dt = datetime.combine(first_day, datetime.min.time())
+    end_dt = datetime.combine(last_day, datetime.max.time())
+    
+    total_detections = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= start_dt, Session.timestamp <= end_dt).scalar() or 0
+    total_violations = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= start_dt, Session.timestamp <= end_dt, Detection.is_violation == True).scalar() or 0
+    total_alerts = db.session.query(func.count(Alert.id)).join(Session).filter(Session.timestamp >= start_dt, Session.timestamp <= end_dt).scalar() or 0
+    
     compliance = {}
     categories = [('guante', 'no_guante', 'guantes'), ('gafas', 'no_gafas', 'gafas'), ('gorro', 'no_gorro', 'cofia'), ('bata', 'no_bata', 'bata')]
     for pos_class, neg_class, key in categories:
-        pos_count = db.session.query(func.count(Detection.id)).join(Session).filter(cast(Session.timestamp, Date)  >= first_day, cast(Session.timestamp, Date)  <= last_day, Detection.class_name == pos_class, Detection.confidence  >= 0.3).scalar() or 0
-        neg_count = db.session.query(func.count(Detection.id)).join(Session).filter(cast(Session.timestamp, Date)  >= first_day, cast(Session.timestamp, Date)  <= last_day, Detection.class_name == neg_class, Detection.confidence  >= 0.3).scalar() or 0
+        pos_count = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= start_dt, Session.timestamp <= end_dt, Detection.class_name == pos_class, Detection.confidence >= 0.3).scalar() or 0
+        neg_count = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= start_dt, Session.timestamp <= end_dt, Detection.class_name == neg_class, Detection.confidence >= 0.3).scalar() or 0
         total = pos_count + neg_count
-        compliance[key] = round((pos_count / total) * 100, 2) if total  > 0 else 0
+        compliance[key] = round((pos_count / total) * 100, 2) if total > 0 else 0
     return jsonify({'success': True, 'total_detections': total_detections, 'total_violations': total_violations, 'total_alerts': total_alerts, 'compliance': compliance})
 
 @app.route('/api/reports/weekly')
@@ -894,158 +973,113 @@ def reports_weekly():
         if not year or not week:
             iso = datetime.now().isocalendar()
             year, week = iso[0], iso[1]
-        
         first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
         last_day = first_day + timedelta(days=6)
         
+        start_dt = datetime.combine(first_day, datetime.min.time())
+        end_dt = datetime.combine(last_day, datetime.max.time())
+        
         daily_data = db.session.query(
-            cast(Session.timestamp, Date).label('day'),
-            func.count(Detection.id).label('total'),
+            cast(Session.timestamp, Date).label('day'), 
+            func.count(Detection.id).label('total'), 
             func.sum(case((Detection.is_violation == True, 1), else_=0)).label('violations')
         ).join(Session).filter(
-            cast(Session.timestamp, Date) >= first_day, 
-            cast(Session.timestamp, Date) <= last_day
+            Session.timestamp >= start_dt, Session.timestamp <= end_dt
         ).group_by(cast(Session.timestamp, Date)).all()
         
         days = []
         compliance = []
         non_compliance = []
-        
         for i in range(7):
             curr = first_day + timedelta(days=i)
             days.append(f"{DIAS_SEMANA_ES[curr.weekday()]} {curr.day:02d}")
-            
             info = next((d for d in daily_data if d.day == curr), None)
             total = info.total if info else 0
             viol = info.violations if info else 0
-            
             if total > 0:
                 compliance.append(round(((total - viol) / total) * 100, 2))
                 non_compliance.append(round((viol / total) * 100, 2))
             else:
                 compliance.append(0)
                 non_compliance.append(0)
-                
         return jsonify({'success': True, 'days': days, 'compliance': compliance, 'non_compliance': non_compliance})
     except Exception as e:
-        print(f"[ERROR WEEKLY CHART] {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/reports/event-detail')
 def reports_event_detail():
     try:
         event_date = request.args.get('date')
-        if not event_date: 
-            return jsonify({'success': False, 'error': 'Fecha requerida'}), 400
+        if not event_date: return jsonify({'success': False, 'error': 'Fecha requerida'}), 400
         
         target_date = datetime.strptime(event_date, '%Y-%m-%d').date()
-        target_dt_start = MEXICO_TZ.localize(datetime.combine(target_date, datetime.min.time()))
-        target_dt_end = MEXICO_TZ.localize(datetime.combine(target_date, datetime.max.time()))
+        target_dt_start = datetime.combine(target_date, datetime.min.time())
+        target_dt_end = datetime.combine(target_date, datetime.max.time())
         
-        sessions = db.session.query(Session).filter(
-            Session.timestamp >= target_dt_start,
-            Session.timestamp <= target_dt_end
-        ).all()
+        sessions = db.session.query(Session).filter(Session.timestamp >= target_dt_start, Session.timestamp <= target_dt_end).all()
+        session_dict = {s.id: s for s in sessions}
+        session_ids = list(session_dict.keys())
         
-        session_ids = [s.id for s in sessions]
-        
-        detections = db.session.query(Detection).filter(
-            Detection.session_id.in_(session_ids)
-        ).all()
-        
+        detections = db.session.query(Detection).filter(Detection.session_id.in_(session_ids)).all()
         total = len(detections)
         viol = len([d for d in detections if d.is_violation])
         
         compliance = {}
-        categories = [
-            ('gorro', 'no_gorro', 'cofia'),
-            ('gafas', 'no_gafas', 'gafas'),
-            ('guante', 'no_guante', 'guantes'),
-            ('bata', 'no_bata', 'bata')
-        ]
-        
+        categories = [('gorro', 'no_gorro', 'cofia'), ('gafas', 'no_gafas', 'gafas'), ('guante', 'no_guante', 'guantes'), ('bata', 'no_bata', 'bata')]
         for pos_class, neg_class, key in categories:
             pos_count = len([d for d in detections if d.class_name == pos_class and d.confidence >= 0.3])
             neg_count = len([d for d in detections if d.class_name == neg_class and d.confidence >= 0.3])
             total_cat = pos_count + neg_count
             compliance[key] = round((pos_count / total_cat) * 100, 2) if total_cat > 0 else 0
-        
+            
         hourly_data = {}
         for d in detections:
-            session = next((s for s in sessions if s.id == d.session_id), None)
+            session = session_dict.get(d.session_id)
             if session and session.timestamp:
                 ts_mx = to_mexico_time(session.timestamp)
-                hour = ts_mx.hour
-                hour_key = f"{hour:02d}:00"
-                if hour_key not in hourly_data:
-                    hourly_data[hour_key] = {'hour': hour_key, 'detections': 0, 'violations': 0}
+                hour_key = f"{ts_mx.hour:02d}:00"
+                if hour_key not in hourly_data: hourly_data[hour_key] = {'hour': hour_key, 'detections': 0, 'violations': 0}
                 hourly_data[hour_key]['detections'] += 1
-                if d.is_violation:
-                    hourly_data[hour_key]['violations'] += 1
-        
+                if d.is_violation: hourly_data[hour_key]['violations'] += 1
+                
         hourly_list = sorted(hourly_data.values(), key=lambda x: x['hour'])
-        
-        total_alerts = db.session.query(func.count(Alert.id)).filter(
-            Alert.session_id.in_(session_ids)
-        ).scalar() or 0
-        
-        return jsonify({
-            'success': True,
-            'event_stats': {
-                'total_detections': total, 
-                'violations': viol, 
-                'correct_compliance': max(0, total - viol),
-                'total_alerts': total_alerts,
-                'compliance': compliance,
-                'hourly_data': hourly_list
-            }
-        })
+        total_alerts = db.session.query(func.count(Alert.id)).filter(Alert.session_id.in_(session_ids)).scalar() or 0
+        return jsonify({'success': True, 'event_stats': {'total_detections': total, 'violations': viol, 'correct_compliance': max(0, total - viol), 'total_alerts': total_alerts, 'compliance': compliance, 'hourly_data': hourly_list}})
     except Exception as e:
-        print(f"[ERROR EVENT DETAIL] {e}")
-        import traceback
-        traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)}), 500
-    
+
 @app.route('/api/reports/export', methods=['POST'])
 def export_report():
-    """
-    Genera un reporte PDF profesional con gráficos, imágenes de evidencia y datos del calendario.
-    Soporta type='event' (clase seleccionada) o type='week' (semana completa).
-    """
     try:
         data = request.get_json()
         report_type = data.get('type', 'week')
+        
+        rec_map = {
+            'no_guante': 'Usar guantes adecuados para la sustancia manipulada.',
+            'no_gafas': 'Colocarse gafas de seguridad inmediatamente.',
+            'no_gorro': 'Ajustarse la cofia cubriendo todo el cabello.',
+            'no_bata': 'Vestir la bata de laboratorio abrochada.',
+            'no_mascarilla': 'Colocar mascarilla protectora.'
+        }
 
-        buffer = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buffer,
-            pagesize=letter,
-            topMargin=36,
-            bottomMargin=36,
-            leftMargin=36,
-            rightMargin=36
-        )
-        elements = []
-        styles = getSampleStyleSheet()
+        context = {
+            'logo_path': None,
+            'report_title': 'Reporte de Cumplimiento EPP',
+            'generated_at': datetime.now(MEXICO_TZ).strftime('%d/%m/%Y %H:%M:%S'),
+            'period': '', 'practice_name': '', 'teacher': '', 'career': '',
+            'risk_level': '',
+            'total_detections': 0, 'compliance_pct': 0.0,
+            'total_violations': 0, 'total_alerts': 0,
+            'categories': [], 'evidence_images': [],
+            'violations_detail': [], 'hourly_data': []
+        }
 
-        title_style = styles['Title']
-        title_style.fontSize = 18
-        title_style.textColor = colors.HexColor('#1e293b')
+        logo_path_disk = os.path.join(BASE_DIR, 'static', 'logo.png')
+        if os.path.exists(logo_path_disk):
+            with open(logo_path_disk, "rb") as img_file:
+                context['logo_path'] = f"data:image/png;base64,{base64.b64encode(img_file.read()).decode('utf-8')}"
 
-        heading_style = styles['Heading2']
-        heading_style.textColor = colors.HexColor('#334155')
-        heading_style.fontSize = 14
-
-        normal_style = styles['Normal']
-        normal_style.fontSize = 10
-        normal_style.fontName = 'Helvetica'
-
-        mono_style = styles['Normal']
-        mono_style.fontName = 'Courier'
-        mono_style.fontSize = 9
-
-        elements.append(Paragraph("Reporte de Cumplimiento EPP", title_style))
-        elements.append(Spacer(1, 12))
+        cat_defs = [('gorro', 'no_gorro', 'Cofia'), ('gafas', 'no_gafas', 'Gafas'), ('guante', 'no_guante', 'Guantes'), ('bata', 'no_bata', 'Bata')]
 
         if report_type == 'event':
             practice = data.get('practice', 'Sin nombre')
@@ -1054,297 +1088,184 @@ def export_report():
             date_str = data.get('date', '')
             start = data.get('start_time', '--:--')
             end = data.get('end_time', '--:--')
-
-            cal_info = [
-                ['Práctica', practice],
-                ['Fecha', date_str],
-                ['Horario', f'{start} – {end}'],
-                ['Docente', teacher],
-                ['Carrera', career],
-                ['Calendario / Lab', data.get('calendarName', 'Laboratorio')]
-            ]
-            cal_table = Table(cal_info, colWidths=[100, 200])
-            cal_table.setStyle(TableStyle([
-                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e2e8f0')),
-                ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor('#1e293b')),
-                ('FONTNAME', (0, 0), (-1, -1), 'Helvetica'),
-                ('FONTSIZE', (0, 0), (-1, -1), 10),
-                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
-                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')])
-            ]))
-            elements.append(Paragraph("Datos del Calendario", heading_style))
-            elements.append(cal_table)
-            elements.append(Spacer(1, 12))
-
-            dt = datetime.strptime(date_str, '%Y-%m-%d').date()
-            dt_start = MEXICO_TZ.localize(datetime.combine(dt, datetime.min.time()))
-            dt_end = MEXICO_TZ.localize(datetime.combine(dt, datetime.max.time()))
-
-            sessions = Session.query.filter(
-                Session.timestamp >= dt_start,
-                Session.timestamp <= dt_end
-            ).all()
-            session_ids = [s.id for s in sessions]
-
+            
+            try:
+                dt = datetime.strptime(date_str, '%Y-%m-%d').date()
+            except ValueError:
+                return jsonify({'error': 'Formato de fecha inválido. Use YYYY-MM-DD.'}), 400
+                
+            context['practice_name'] = practice
+            context['teacher'] = teacher
+            context['career'] = career
+            context['period'] = f"Práctica del {date_str} ({start} - {end})"
+            
+            dt_start = datetime.combine(dt, datetime.min.time())
+            dt_end = datetime.combine(dt, datetime.max.time())
+            sessions = Session.query.filter(Session.timestamp >= dt_start, Session.timestamp <= dt_end).order_by(Session.timestamp.asc()).all()
+            
+            session_dict = {s.id: s for s in sessions}
+            session_ids = list(session_dict.keys())
             detections = Detection.query.filter(Detection.session_id.in_(session_ids)).all()
-            total_det = len(detections)
-            total_viol = len([d for d in detections if d.is_violation])
-            total_alerts = Alert.query.filter(Alert.session_id.in_(session_ids)).count()
-            compliance_pct = round(((total_det - total_viol) / total_det * 100), 2) if total_det > 0 else 0.0
-
-            categories = [
-                ('gorro', 'no_gorro', 'cofia'),
-                ('gafas', 'no_gafas', 'gafas'),
-                ('guante', 'no_guante', 'guantes'),
-                ('bata', 'no_bata', 'bata')
-            ]
-            cat_compliance = {}
-            for pos, neg, key in categories:
-                pos_cnt = len([d for d in detections if d.class_name == pos and d.confidence >= 0.3])
-                neg_cnt = len([d for d in detections if d.class_name == neg and d.confidence >= 0.3])
-                total_cat = pos_cnt + neg_cnt
-                cat_compliance[key] = round((pos_cnt / total_cat * 100), 2) if total_cat > 0 else 0.0
-
-            hourly_data = {}
+            
+            context['total_detections'] = len(detections)
+            context['total_violations'] = len([d for d in detections if d.is_violation])
+            context['total_alerts'] = Alert.query.filter(Alert.session_id.in_(session_ids)).count()
+            context['compliance_pct'] = round(((context['total_detections'] - context['total_violations']) / context['total_detections'] * 100), 2) if context['total_detections'] > 0 else 0.0
+            
+            for pos, neg, label in cat_defs:
+                pos_dets = [d for d in detections if d.class_name == pos and d.confidence >= 0.3]
+                neg_dets = [d for d in detections if d.class_name == neg and d.confidence >= 0.3]
+                total_cat = len(pos_dets) + len(neg_dets)
+                avg_conf = sum(d.confidence for d in pos_dets) / len(pos_dets) if pos_dets else 0
+                context['categories'].append({
+                    'label': label,
+                    'compliance': round((len(pos_dets) / total_cat) * 100, 2) if total_cat > 0 else 0,
+                    'positive_count': len(pos_dets),
+                    'negative_count': len(neg_dets),
+                    'avg_confidence': round(avg_conf * 100, 1)
+                })
+                
+            hourly_dict = {}
             for d in detections:
-                session = next((s for s in sessions if s.id == d.session_id), None)
+                session = session_dict.get(d.session_id)
                 if session and session.timestamp:
                     ts_mx = to_mexico_time(session.timestamp)
-                    hour = ts_mx.hour
-                    hour_key = f"{hour:02d}:00"
-                    if hour_key not in hourly_data:
-                        hourly_data[hour_key] = {'hour': hour_key, 'detections': 0, 'violations': 0}
-                    hourly_data[hour_key]['detections'] += 1
-                    if d.is_violation:
-                        hourly_data[hour_key]['violations'] += 1
-            hourly_list = sorted(hourly_data.values(), key=lambda x: x['hour'])
-
-            image_elements = []
-            for s in sessions:
-                if s.output_path and len(image_elements) < 4:
+                    hour_key = f"{ts_mx.hour:02d}:00"
+                    if hour_key not in hourly_dict: hourly_dict[hour_key] = {'hour': hour_key, 'detections': 0, 'violations': 0}
+                    hourly_dict[hour_key]['detections'] += 1
+                    if d.is_violation: hourly_dict[hour_key]['violations'] += 1
+            context['hourly_data'] = sorted(hourly_dict.values(), key=lambda x: x['hour'])
+            
+            viols = [d for d in detections if d.is_violation]
+            for v in viols[:30]:
+                session = session_dict.get(v.session_id)
+                v_time = to_mexico_time(session.timestamp).strftime('%H:%M:%S') if session and session.timestamp else '--:--'
+                context['violations_detail'].append({
+                    'timestamp': v_time,
+                    'class_name': v.class_name,
+                    'confidence': v.confidence,
+                    'person_id': v.person_id,
+                    'recommendation': rec_map.get(v.class_name, 'Revisar protocolo de seguridad.')
+                })
+            
+            max_images = 8
+            sessions_with_images = [s for s in sessions if s.output_path and os.path.exists(os.path.join(BASE_DIR, s.output_path))]
+            if sessions_with_images:
+                num_images = min(max_images, len(sessions_with_images))
+                step = max(1, len(sessions_with_images) // num_images)
+                selected_sessions = sessions_with_images[::step][:num_images]
+                
+                for s in selected_sessions:
                     full_path = os.path.join(BASE_DIR, s.output_path)
-                    if os.path.exists(full_path):
-                        ts_str = to_mexico_time(s.timestamp).strftime('%H:%M:%S') if s.timestamp else ''
-                        img = Image(full_path, width=150, height=100)
-                        caption = Paragraph(f"Captura {ts_str}", normal_style)
-                        image_elements.append(Table([[img], [caption]], colWidths=[150]))
-
+                    ts_str = to_mexico_time(s.timestamp).strftime('%H:%M:%S') if s.timestamp else ''
+                    
+                    sess_dets = [d for d in detections if d.session_id == s.id]
+                    top_dets = sorted(sess_dets, key=lambda x: x.confidence, reverse=True)[:3]
+                    viol_count = len([d for d in sess_dets if d.is_violation])
+                    
+                    with open(full_path, "rb") as img_file:
+                        b64 = base64.b64encode(img_file.read()).decode('utf-8')
+                        
+                    context['evidence_images'].append({
+                        'path': f"data:image/jpeg;base64,{b64}",
+                        'timestamp': ts_str,
+                        'detections_count': len(sess_dets),
+                        'top_detections': [{'class_name': d.class_name, 'confidence': d.confidence} for d in top_dets],
+                        'violations_count': viol_count
+                    })
+                    
         else:
             year = data.get('year')
             week = data.get('week')
             if not year or not week:
                 iso = datetime.now().isocalendar()
                 year, week = iso[0], iso[1]
-
             first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
             last_day = first_day + timedelta(days=6)
-
-            elements.append(Paragraph(
-                f"Semana {week} del {year} &nbsp;&nbsp; ({first_day.strftime('%d/%m/%Y')} – {last_day.strftime('%d/%m/%Y')})",
-                normal_style
-            ))
-            elements.append(Spacer(1, 16))
-
-            first_dt = MEXICO_TZ.localize(datetime.combine(first_day, datetime.min.time()))
-            last_dt = MEXICO_TZ.localize(datetime.combine(last_day, datetime.max.time()))
-
-            total_det = db.session.query(func.count(Detection.id)).join(Session).filter(
-                Session.timestamp >= first_dt,
-                Session.timestamp <= last_dt
-            ).scalar() or 0
-
-            total_viol = db.session.query(func.count(Detection.id)).join(Session).filter(
-                Session.timestamp >= first_dt,
-                Session.timestamp <= last_dt,
-                Detection.is_violation == True
-            ).scalar() or 0
-
-            total_alerts = db.session.query(func.count(Alert.id)).join(Session).filter(
-                Session.timestamp >= first_dt,
-                Session.timestamp <= last_dt
-            ).scalar() or 0
-
-            compliance_pct = round(((total_det - total_viol) / total_det * 100), 2) if total_det > 0 else 0.0
-
-            pos_counts, neg_counts = {}, {}
-            cat_compliance = {}
-            for pos, neg, key in [('gorro','no_gorro','cofia'),('gafas','no_gafas','gafas'),
-                                   ('guante','no_guante','guantes'),('bata','no_bata','bata')]:
-                pos_cnt = db.session.query(func.count(Detection.id)).join(Session).filter(
-                    Session.timestamp >= first_dt,
-                    Session.timestamp <= last_dt,
-                    Detection.class_name == pos,
-                    Detection.confidence >= 0.3
-                ).scalar() or 0
-                neg_cnt = db.session.query(func.count(Detection.id)).join(Session).filter(
-                    Session.timestamp >= first_dt,
-                    Session.timestamp <= last_dt,
-                    Detection.class_name == neg,
-                    Detection.confidence >= 0.3
-                ).scalar() or 0
+            
+            context['period'] = f"Semana {week} del {year} ({first_day.strftime('%d/%m/%Y')} - {last_day.strftime('%d/%m/%Y')})"
+            
+            first_dt = datetime.combine(first_day, datetime.min.time())
+            last_dt = datetime.combine(last_day, datetime.max.time())
+            
+            context['total_detections'] = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= first_dt, Session.timestamp <= last_dt).scalar() or 0
+            context['total_violations'] = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= first_dt, Session.timestamp <= last_dt, Detection.is_violation == True).scalar() or 0
+            context['total_alerts'] = db.session.query(func.count(Alert.id)).join(Session).filter(Session.timestamp >= first_dt, Session.timestamp <= last_dt).scalar() or 0
+            context['compliance_pct'] = round(((context['total_detections'] - context['total_violations']) / context['total_detections'] * 100), 2) if context['total_detections'] > 0 else 0.0
+            
+            for pos, neg, label in cat_defs:
+                pos_cnt = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= first_dt, Session.timestamp <= last_dt, Detection.class_name == pos, Detection.confidence >= 0.3).scalar() or 0
+                neg_cnt = db.session.query(func.count(Detection.id)).join(Session).filter(Session.timestamp >= first_dt, Session.timestamp <= last_dt, Detection.class_name == neg, Detection.confidence >= 0.3).scalar() or 0
                 total_cat = pos_cnt + neg_cnt
-                cat_compliance[key] = round((pos_cnt / total_cat * 100), 2) if total_cat > 0 else 0.0
+                context['categories'].append({
+                    'label': label,
+                    'compliance': round((pos_cnt / total_cat) * 100, 2) if total_cat > 0 else 0,
+                    'positive_count': pos_cnt,
+                    'negative_count': neg_cnt,
+                    'avg_confidence': 0
+                })
 
-            image_elements = []
-            sess = Session.query.filter(Session.timestamp >= first_dt, Session.timestamp <= last_dt).limit(1).first()
-            if sess and sess.output_path:
-                full_path = os.path.join(BASE_DIR, sess.output_path)
-                if os.path.exists(full_path):
-                    ts_str = to_mexico_time(sess.timestamp).strftime('%d/%m/%Y %H:%M') if sess.timestamp else ''
-                    img = Image(full_path, width=200, height=120)
-                    image_elements.append(Table([[img], [Paragraph(f"Muestra semanal: {ts_str}", normal_style)]], colWidths=[200]))
+            max_images = 8
+            weekly_sessions = Session.query.filter(
+                Session.timestamp >= first_dt, 
+                Session.timestamp <= last_dt,
+                Session.output_path.isnot(None)
+            ).order_by(Session.timestamp.asc()).all()
+            
+            sessions_with_images = [s for s in weekly_sessions if s.output_path and os.path.exists(os.path.join(BASE_DIR, s.output_path))]
+            if sessions_with_images:
+                num_images = min(max_images, len(sessions_with_images))
+                step = max(1, len(sessions_with_images) // num_images)
+                selected_sessions = sessions_with_images[::step][:num_images]
+                
+                for s in selected_sessions:
+                    full_path = os.path.join(BASE_DIR, s.output_path)
+                    ts_str = to_mexico_time(s.timestamp).strftime('%d/%m/%Y %H:%M') if s.timestamp else ''
+                    
+                    sess_dets = Detection.query.filter_by(session_id=s.id).all()
+                    top_dets = sorted(sess_dets, key=lambda x: x.confidence, reverse=True)[:3]
+                    viol_count = len([d for d in sess_dets if d.is_violation])
+                    
+                    with open(full_path, "rb") as img_file:
+                        b64 = base64.b64encode(img_file.read()).decode('utf-8')
+                        
+                    context['evidence_images'].append({
+                        'path': f"data:image/jpeg;base64,{b64}",
+                        'timestamp': ts_str,
+                        'detections_count': len(sess_dets),
+                        'top_detections': [{'class_name': d.class_name, 'confidence': d.confidence} for d in top_dets],
+                        'violations_count': viol_count
+                    })
 
-        general_data = [
-            ['Detecciones totales', str(total_det)],
-            ['Cumplimiento correcto', str(total_det - total_viol)],
-            ['Violaciones', str(total_viol)],
-            ['Alertas generadas', str(total_alerts)],
-            ['Porcentaje de cumplimiento', f'{compliance_pct}%']
-        ]
-        elements.append(Paragraph("1. Resumen General", heading_style))
-        table_general = Table(general_data, colWidths=[180, 100])
-        table_general.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e2e8f0')),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor('#1e293b')),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 10),
-            ('ALIGN', (1, 0), (1, -1), 'CENTER'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')])
-        ]))
-        elements.append(table_general)
-        elements.append(Spacer(1, 16))
-
-        elements.append(Paragraph("2. Cumplimiento por Categoría", heading_style))
-        cat_table_data = [['Categoría', 'Cumplimiento (%)']]
-        for label, key in [('Cofia', 'cofia'), ('Gafas', 'gafas'), ('Guantes', 'guantes'), ('Bata', 'bata')]:
-            pct = cat_compliance.get(key, 0)
-            cat_table_data.append([label, f'{pct}%'])
-        cat_table = Table(cat_table_data, colWidths=[140, 140])
-        cat_table.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e2e8f0')),
-            ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor('#1e293b')),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-            ('FONTSIZE', (0, 0), (-1, -1), 10),
-            ('ALIGN', (1, 0), (1, -1), 'CENTER'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')])
-        ]))
-        elements.append(cat_table)
-
-        try:
-            fig, ax = plt.subplots(figsize=(5, 2.5))
-            names = ['Cofia', 'Gafas', 'Guantes', 'Bata']
-            values = [cat_compliance.get(k, 0) for k in ['cofia', 'gafas', 'guantes', 'bata']]
-            colors_bar = ['#10b981' if v >= 80 else '#f59e0b' if v >= 60 else '#ef4444' for v in values]
-            ax.barh(names, values, color=colors_bar)
-            ax.set_xlim(0, 100)
-            ax.set_xlabel('% Cumplimiento')
-            for i, v in enumerate(values):
-                ax.text(v + 1, i, f'{v}%', va='center')
-            ax.xaxis.set_ticks_position('top')
-            ax.invert_yaxis()
-            plt.tight_layout()
-            buf = io.BytesIO()
-            plt.savefig(buf, format='png', dpi=100)
-            plt.close()
-            buf.seek(0)
-            elements.append(Spacer(1, 6))
-            elements.append(Image(buf, width=350, height=175))
-        except Exception as e:
-            print(f"[EXPORT] No se pudo generar gráfico de categorías: {e}")
-            elements.append(Paragraph("(Gráfico no disponible)", normal_style))
-
-        elements.append(Spacer(1, 12))
-
-        if report_type == 'event' and hourly_list:
-            elements.append(Paragraph("3. Distribución Horaria de Detecciones", heading_style))
-            try:
-                fig, ax = plt.subplots(figsize=(5, 2.5))
-                hours = [h['hour'] for h in hourly_list]
-                dets = [h['detections'] for h in hourly_list]
-                viols = [h['violations'] for h in hourly_list]
-                x = np.arange(len(hours))
-                width = 0.35
-                ax.bar(x - width/2, dets, width, label='Detecciones', color='#0096ff')
-                ax.bar(x + width/2, viols, width, label='Violaciones', color='#ef4444')
-                ax.set_xticks(x)
-                ax.set_xticklabels(hours, rotation=45)
-                ax.legend()
-                ax.set_ylabel('Cantidad')
-                plt.tight_layout()
-                buf = io.BytesIO()
-                plt.savefig(buf, format='png', dpi=100)
-                plt.close()
-                buf.seek(0)
-                elements.append(Image(buf, width=400, height=200))
-            except Exception as e:
-                print(f"[EXPORT] No se pudo generar gráfico horario: {e}")
-                elements.append(Paragraph("(Gráfico no disponible)", normal_style))
-            elements.append(Spacer(1, 12))
-
-        if image_elements:
-            elements.append(Paragraph("4. Evidencia Visual", heading_style))
-            for img_table in image_elements:
-                elements.append(img_table)
-                elements.append(Spacer(1, 6))
-
-        elements.append(Paragraph("5. Detalle de Incidencias", heading_style))
-        if report_type == 'event' and total_viol > 0 and session_ids:
-            violations = Detection.query.filter(
-                Detection.session_id.in_(session_ids),
-                Detection.is_violation == True
-            ).limit(10).all()
-            if violations:
-                inc_data = [['Clase', 'Confianza', 'ID Persona']]
-                for v in violations:
-                    inc_data.append([
-                        v.class_name,
-                        f"{v.confidence:.2f}",
-                        str(v.person_id) if v.person_id else 'N/A'
-                    ])
-                inc_table = Table(inc_data, colWidths=[100, 80, 100])
-                inc_table.setStyle(TableStyle([
-                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e2e8f0')),
-                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-                    ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
-                    ('FONTSIZE', (0, 0), (-1, -1), 10),
-                    ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
-                    ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')])
-                ]))
-                elements.append(inc_table)
-            else:
-                elements.append(Paragraph("No se encontraron violaciones detalladas.", normal_style))
+        if context['compliance_pct'] >= 90:
+            context['risk_level'] = 'Bajo'
+        elif context['compliance_pct'] >= 70:
+            context['risk_level'] = 'Medio'
         else:
-            elements.append(Paragraph("Consulte el resumen general para el detalle de cumplimiento.", normal_style))
+            context['risk_level'] = 'Alto'
 
-        elements.append(Spacer(1, 30))
-        footer_text = f"Generado el {datetime.now(MEXICO_TZ).strftime('%d/%m/%Y %H:%M:%S')} - EPP Lab"
-        elements.append(Paragraph(footer_text, styles['Normal']))
+        html_string = render_template('reports/report_template.html', **context)
 
-        doc.build(elements)
-        buffer.seek(0)
+        pdf = HTML(string=html_string).write_pdf()
 
         if report_type == 'event':
-            safe_practice = re.sub(r'[^a-zA-Z0-9_\-]', '_', practice)[:30]
+            safe_practice = re.sub(r'[^a-zA-Z0-9_-]', ' ', context['practice_name'])[:30]
             filename = f"reporte_{safe_practice}_{date_str}.pdf"
         else:
             filename = f"reporte_semana{week}_{year}.pdf"
-
+            
         return send_file(
-            buffer,
+            io.BytesIO(pdf),
             mimetype='application/pdf',
             as_attachment=True,
             download_name=filename
         )
-
+        
     except Exception as e:
         print(f"[EXPORT ERROR] {e}")
         import traceback
         traceback.print_exc()
-        return jsonify({'error': 'Error al generar el reporte'}), 500
+        return jsonify({'error': f'Error al generar el reporte: {str(e)}'}), 500
 
 @app.route('/api/reports/export/today', methods=['POST'])
 def export_today_redirect():
@@ -1365,6 +1286,14 @@ def seed_db():
             for ep, bl, cl, dl, pr, rc, mp in datos:
                 db.session.add(TrainingMetric(model_id=epp_model.id, epoch=ep, box_loss=bl, cls_loss=cl, dfl_loss=dl, precision=pr, recall=rc, map50=mp))
     db.session.commit()
+
+@app.errorhandler(404)
+def not_found(e):
+    return jsonify({'error': 'Recurso no encontrado'}), 404
+
+@app.errorhandler(500)
+def server_error(e):
+    return jsonify({'error': 'Error interno del servidor'}), 500
 
 @app.route('/')
 def index():
