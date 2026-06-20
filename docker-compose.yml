@@ -47,14 +47,23 @@ services:
     devices:
       - /dev/video0:/dev/video0
       - /dev/video1:/dev/video1
+    group_add:
+      - "44"
+    device_cgroup_rules:
+      - 'c 81:* rmw'
+      - 'c 189:* rmw'
     ports:
-      - "5000:5000/tcp"
+      - "5000:5000"
       - "5000:5000/udp"
+      - "6000:6000/udp"
     depends_on:
       db:
         condition: service_healthy
     networks:
       - epp-network
+    dns:
+      - 10.40.0.1
+      - 208.67.222.222
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/stats', timeout=4)"]
       interval: 15s
