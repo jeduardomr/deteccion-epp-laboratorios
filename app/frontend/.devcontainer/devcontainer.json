@@ -1,0 +1,49 @@
+{
+  "name": "EPP-Frontend (App Interna - Captura)",
+  "image": "ultralytics/ultralytics:8.4.12",
+  "runArgs": [
+    "--gpus=all",
+    "--runtime=nvidia",
+    "--shm-size=4g",
+    "--ipc=host"
+  ],
+  "mounts": [
+    "source=vscode-server-frontend,target=/root/.vscode-server,type=volume"
+  ],
+  "containerEnv": {
+    "PROJECT_ROOT": "${containerWorkspaceFolder}"
+  },
+  "workspaceFolder": "/workspaces/deteccionalimentariasepp/app/frontend",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "workbench.colorTheme":"Red",
+        "python.defaultInterpreterPath": "/usr/bin/python3",
+        "python.linting.enabled": true,
+        "python.linting.pylintEnabled": true,
+        "python.formatting.provider": "black",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+          "source.organizeImports": "explicit"
+        },
+        "files.exclude": {
+          "**/__pycache__": true,
+          "**/*.pyc": true
+        }
+      },
+      "extensions": [
+        "ms-python.python",
+        "ms-python.pylint",
+        "ms-python.black-formatter",
+        "ms-toolsai.jupyter",
+        "ms-azuretools.vscode-docker",
+        "streetsidesoftware.code-spell-checker",
+        "usernamehw.errorlens"
+      ]
+    }
+  },
+  "forwardPorts": [8501],
+  "initializeCommand": "pip install --no-cache-dir streamlit==1.40.0",
+  "postCreateCommand": "echo 'Frontend listo. Extensiones instaladas. Tema: One Dark Pro'",
+  "remoteUser": "root"
+}

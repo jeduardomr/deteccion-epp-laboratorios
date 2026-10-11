@@ -1,0 +1,34 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Datos locales (no versionar)
+static/uploads/
+static/outputs/
+*.log
+
+# Modelos pesados (versionados por separado)
+models/*.pt
+
+# Archivos de entorno
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db

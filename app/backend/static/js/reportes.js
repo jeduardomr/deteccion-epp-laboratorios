@@ -143,25 +143,25 @@ function renderClassesList(days) {
             const startTime = evt.start_time || '--:--';
             const endTime = evt.end_time || '--:--';
 
-            const safeTitle = title.replace(/'/g, "\\'");
-            const safeTeacher = teacher.replace(/'/g, "\\'");
-            const safeCareer = career.replace(/'/g, "\\'");
-            const safeCalName = calName.replace(/'/g, "\\'");
+            const safeTitle = jsEsc(title);
+            const safeTeacher = jsEsc(teacher);
+            const safeCareer = jsEsc(career);
+            const safeCalName = jsEsc(calName);
 
-            const eventId = `${dateStr}|${startTime}|${endTime}|${safeTitle}`;
+            const eventId = esc(`${dateStr}|${startTime}|${endTime}|${safeTitle}`);
             const activeClass = selectedEvent && selectedEvent._id === eventId ? ' active' : '';
 
             html += `
                 <div class="class-card${activeClass}" data-event-id="${eventId}" onclick="selectEvent('${dateStr}','${startTime}','${endTime}','${safeTitle}','${safeTeacher}','${safeCareer}','${safeCalName}', this)">
                     <div class="class-title">
-                        <i class="bi bi-book me-2" style="color:var(--blue);"></i>${title}
+                        <i class="bi bi-book me-2" style="color:var(--blue);"></i>${esc(title)}
                     </div>
                     <div class="class-meta">
-                        <i class="bi bi-person me-1"></i>${teacher} · 
-                        <i class="bi bi-clock me-1"></i>${startTime} - ${endTime}
+                        <i class="bi bi-person me-1"></i>${esc(teacher)} ·
+                        <i class="bi bi-clock me-1"></i>${esc(startTime)} - ${esc(endTime)}
                     </div>
                     <div class="class-meta" style="margin-top:4px; opacity:0.8;">
-                        <i class="bi bi-mortarboard me-1"></i>${career}
+                        <i class="bi bi-mortarboard me-1"></i>${esc(career)}
                     </div>
                 </div>
             `;
@@ -286,8 +286,8 @@ function renderIncidentsTable(stats, event) {
     const pct = stats.total_detections > 0 ? Math.round((stats.correct_compliance / stats.total_detections) * 100) : 0;
     const status = pct >= 80 ? {cls:'ok',txt:'Excelente'} : pct >= 60 ? {cls:'warn',txt:'Regular'} : {cls:'danger',txt:'Crítico'};
     tbody.innerHTML = `<tr>
-        <td><strong style="color:var(--text);">${event?.practice || '—'}</strong><br><small style="color:var(--text3);font-family:var(--mono);">${event?.start || '--:--'} - ${event?.end || '--:--'}</small></td>
-        <td>${event?.teacher || '—'}</td>
+        <td><strong style="color:var(--text);">${esc(event?.practice || '—')}</strong><br><small style="color:var(--text3);font-family:var(--mono);">${esc(event?.start || '--:--')} - ${esc(event?.end || '--:--')}</small></td>
+        <td>${esc(event?.teacher || '—')}</td>
         <td style="font-family:var(--mono);">${stats.total_detections || 0}</td>
         <td style="font-family:var(--mono);">${stats.total_alerts || 0}</td>
         <td>

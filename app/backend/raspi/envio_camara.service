@@ -1,12 +1,15 @@
 [Unit]
-Description=Envio Video rpicam a Nitro
+Description=Envio Video rpicam al backend
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+# Ajustar User al usuario real de tu Raspberry Pi.
 User=admin
-# Se debe de cambiar la ip por la de el equipo de computo conectado
-ExecStart=/usr/bin/rpicam-vid -n -t 0 --width 640 --height 480 --codec libav --libav-format mpegts -o udp://10.42.0.50:5000?pkt_size=1316
+
+# Ajustar IP_LAPTOP a la IP de la máquina que corre el backend
+# (por defecto 10.42.0.50 en el hotspot SafeVision_Project).
+ExecStart=/usr/bin/rpicam-vid -n -t 0 --width 640 --height 480 --codec libav --libav-format mpegts -o udp://IP_LAPTOP:5000?pkt_size=1316
 Restart=always
 RestartSec=5
 

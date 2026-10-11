@@ -1,3 +1,14 @@
+const _fetch = window.fetch;
+window.fetch = (url, opts = {}) => {
+  opts.headers = { ...(opts.headers || {}), Authorization: `Bearer ${document.body.dataset.apiToken || ''}` };
+  return _fetch(url, opts);
+};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const jsEsc = s => esc(String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+
 window.EPP = {
 
   API: '',
@@ -52,12 +63,12 @@ window.EPP = {
 
   badge(val, type) {
     if (val === null || val === undefined) return `<span class="pill gray">—</span>`;
-    return `<span class="pill ${type}">${val}</span>`;
+    return `<span class="pill ${type}">${esc(val)}</span>`;
   },
 
   mono(val) {
     if (val === null || val === undefined) return `<span style="opacity:.4;">—</span>`;
-    return `<span style="font-family:var(--mono);font-size:11px;">${val}</span>`;
+    return `<span style="font-family:var(--mono);font-size:11px;">${esc(val)}</span>`;
   },
 
   renderTable(rows, headId, bodyId, { actions } = {}) {

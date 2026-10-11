@@ -175,7 +175,7 @@ function renderDetListFromData(detections) {
     const col = getColor(d.class_name);
     const badgeCls = d.is_violation ? 'danger' : d.class_name === 'persona' ? 'info' : 'ok';
     return `<div class="det-item">
-      <span class="det-badge ${badgeCls}" style="border-left:3px solid ${col};">${d.class_name}</span>
+      <span class="det-badge ${badgeCls}" style="border-left:3px solid ${col};">${esc(d.class_name)}</span>
       <div class="det-info">
         <div class="det-name">bbox [${Math.round(d.x1)},${Math.round(d.y1)},${Math.round(d.x2)},${Math.round(d.y2)}]</div>
         <div class="det-conf">conf: ${(d.confidence * 100).toFixed(1)}%</div>
@@ -210,7 +210,7 @@ function renderAlertLog() {
   el.innerHTML = alertLog.slice(0, 8).map(a => `<div class="alert-item ${a.sev}">
     <div style="font-size:16px;">⚠</div>
     <div style="flex:1;">
-      <div class="alert-title">${a.type.replace(/_/g, ' ').toUpperCase()}</div>
+      <div class="alert-title">${esc(a.type.replace(/_/g, ' ').toUpperCase())}</div>
       <div class="alert-meta">Cámara en vivo</div>
     </div>
     <div class="alert-time">${a.time}</div>

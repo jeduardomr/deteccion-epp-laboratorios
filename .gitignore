@@ -69,6 +69,7 @@ uploads/
 # Logs and databases
 *.log
 *.sql
+!app/db/init/setup_db.sql
 *.sqlite
 db.sqlite3
 
@@ -93,3 +94,4 @@ frontend/.env
 
 # Excluir archivos de entorno específicos de cada desarrollador (opcional)
 docker-compose.override.yml
+

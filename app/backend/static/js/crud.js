@@ -43,7 +43,6 @@ function updateSqlBreadcrumb(tabla) {
   if (el) el.innerHTML = `<span class="op">SELECT</span> * <span class="op">FROM</span> <span class="seg">${tabla}</span>`;
 }
 
-// Filtros dinámicos
 const FILTROS_CONFIG = {
   detections: [
     { id:'f_clase',  type:'select',
@@ -99,7 +98,6 @@ function clearFiltros() {
   state.filtros = {}; state.pagina = 1; loadTabla();
 }
 
-// Endpoints
 const ENDPOINT = {
   detections:       '/api/detections',
   sessions:         '/api/sessions',
@@ -140,17 +138,17 @@ function renderDbTable(rows, thead, tbody) {
     const cells = cols.map(c => {
       const v = r[c];
       if (c === 'is_violation') return `<td>${v ? '<span class="db-pill danger">VIOL</span>' : '<span class="db-pill ok">OK</span>'}</td>`;
-      if (c === 'severity')     return `<td><span class="db-pill ${v==='danger'?'danger':'warn'}">${v||'—'}</span></td>`;
+      if (c === 'severity')     return `<td><span class="db-pill ${v==='danger'?'danger':'warn'}">${esc(v||'—')}</span></td>`;
       if (c === 'resolved')     return `<td><span class="db-pill ${v?'ok':'warn'}">${v?'Resuelto':'Pendiente'}</span></td>`;
-      if (c === 'source')       return `<td><span class="db-pill info">${v||'—'}</span></td>`;
-      if (c === 'class_name' || c === 'alert_type') return `<td><span class="db-pill ${v?.startsWith('no_')?'danger':'ok'}">${v||'—'}</span></td>`;
+      if (c === 'source')       return `<td><span class="db-pill info">${esc(v||'—')}</span></td>`;
+      if (c === 'class_name' || c === 'alert_type') return `<td><span class="db-pill ${v?.startsWith('no_')?'danger':'ok'}">${esc(v||'—')}</span></td>`;
       if (v === null || v === undefined) return `<td><span class="db-null">NULL</span></td>`;
       if (typeof v === 'number') return `<td><span class="db-num">${v}</span></td>`;
-      return `<td style="font-family:var(--db-mono);font-size:11px;">${v}</td>`;
+      return `<td style="font-family:var(--db-mono);font-size:11px;">${esc(v)}</td>`;
     }).join('');
     return `<tr>${cells}<td class="td-actions">
       <button class="db-btn edit" onclick="openEdit(${r.id})">Edit</button>
-      <button class="db-btn del"  onclick="confirmDelete(${r.id},'${r.class_name||r.name||r.alert_type||r.epoch||r.source||''}')">Del</button>
+      <button class="db-btn del"  onclick="confirmDelete(${r.id},'${jsEsc(r.class_name||r.name||r.alert_type||r.epoch||r.source||'')}')">Del</button>
     </td></tr>`;
   }).join('');
 }
@@ -176,7 +174,6 @@ function updateSideCount(tabla, total) {
   if (el) el.textContent = total;
 }
 
-// Formulario
 const FORM_FIELDS = {
   detections: [
     { id:'session_id',   label:'session_id *',  type:'number', required:true },
