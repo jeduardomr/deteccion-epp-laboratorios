@@ -14,7 +14,7 @@ import gc
 import matplotlib
 from datetime import datetime, timedelta
 from urllib.parse import quote_plus
-from flask import Flask, request, jsonify, render_template, send_from_directory, redirect, Response, send_file
+from flask import Flask, request, jsonify, render_template, redirect, Response, send_file, abort
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import func, cast, Date, case
@@ -38,13 +38,61 @@ def to_mexico_time(dt):
     return dt.astimezone(MEXICO_TZ)
 
 app = Flask(__name__, template_folder='templates', static_folder='static')
-CORS(app)
+CORS(app, resources={r'/api/*': {'origins': os.environ.get('ALLOWED_ORIGINS', '').split(',')}})
+
+API_TOKEN = os.getenv('API_TOKEN', '')
+
+@app.before_request
+def require_token():
+    if not request.path.startswith('/api/') or request.path == '/api/stats':
+        return None
+    if not API_TOKEN or request.headers.get('Authorization') != f'Bearer {API_TOKEN}':
+        return jsonify({'error': 'No autorizado'}), 401
+
+@app.after_request
+def security_headers(resp):
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    resp.headers['X-Frame-Options'] = 'DENY'
+    return resp
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, 'static', 'uploads')
 OUTPUT_FOLDER = os.path.join(BASE_DIR, 'static', 'outputs')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+
+def safe_rel_path(p):
+    if not p:
+        return None
+    full = os.path.realpath(os.path.join(BASE_DIR, p))
+    if not full.startswith(os.path.realpath(BASE_DIR) + os.sep):
+        abort(400)
+    return p
+
+def arg_int(name, default, lo=1, hi=200):
+    try:
+        return max(lo, min(hi, int(request.args.get(name, default))))
+    except (TypeError, ValueError):
+        abort(400)
+
+_rate_hits = {}
+_rate_lock = threading.Lock()
+
+def rate_limit(max_per_min):
+    def deco(fn):
+        def wrapper(*a, **k):
+            now = time.time()
+            key = fn.__name__
+            with _rate_lock:
+                hits = [t for t in _rate_hits.get(key, []) if now - t < 60]
+                if len(hits) >= max_per_min:
+                    return jsonify({'error': 'Demasiadas solicitudes'}), 429
+                hits.append(now)
+                _rate_hits[key] = hits
+            return fn(*a, **k)
+        wrapper.__name__ = fn.__name__
+        return wrapper
+    return deco
 
 DB_USER = os.getenv('DB_USER', 'root')
 DB_PASSWORD = os.getenv('DB_PASSWORD', 'password')
@@ -65,8 +113,8 @@ VIOLATION_CLASSES = {'no_guante', 'no_gafas', 'no_gorro', 'no_bata', 'no_mascari
 PERSON_COLOR = (255, 0, 0)
 EPP_COLORS = {1: (0, 0, 200), 2: (0, 100, 200), 3: (0, 200, 0), 4: (0, 150, 150), 5: (200, 0, 200), 6: (150, 0, 150), 7: (200, 200, 0), 8: (100, 100, 0), 9: (200, 0, 100), 10: (150, 0, 80), 11: (0, 165, 255), 12: (0, 100, 200), 13: (128, 0, 128), 14: (80, 0, 80)}
 
-ICAL_CALENDAR_URL = os.getenv('ICAL_CALENDAR_URL', "https://calendar.google.com/calendar/ical/d9l81cft6ohj46sg8iqo0b2dco%40group.calendar.google.com/public/basic.ics")
-FFMPEG_UDP_DEST = os.getenv('FFMPEG_UDP_DEST', 'udp://10.40.0.1:6000?pkt_size=1316')
+ICAL_CALENDAR_URL = os.getenv('ICAL_CALENDAR_URL', '')
+FFMPEG_UDP_DEST = os.getenv('FFMPEG_UDP_DEST', 'udp://10.42.0.1:6000?pkt_size=1316')
 
 class ModelConfig(db.Model):
     __tablename__ = 'model_config'
@@ -159,11 +207,11 @@ latest_detections = []
 last_stats = {'total_persons': 0, 'violations': 0, 'detections': [], 'fps': 0}
 last_stats_lock = threading.Lock()
 camera_lock = threading.Lock()
+infer_lock = threading.Lock()
 _fps_counter = 0
 _fps_ts = time.time()
 _fps_current = 0
 _frame_count = 0
-_last_memory_cleanup = time.time()
 
 def load_models():
     global model_person, model_epp
@@ -180,13 +228,16 @@ def run_inference(img_array):
     if model_epp is None or model_person is None: return []
     dets = []
     try:
-        results_person = model_person(img_array, conf=0.25, classes=[0], imgsz=640, verbose=False, half=True)
+        use_half = model_person.device.type != 'cpu'
+        with infer_lock:
+            results_person = model_person(img_array, conf=0.25, classes=[0], imgsz=640, verbose=False, half=use_half)
         if results_person:
             for box in results_person[0].boxes:
                 x1, y1, x2, y2 = map(float, box.xyxy[0])
                 dets.append({'class_name': 'persona', 'confidence': float(box.conf[0]), 'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2, 'is_violation': False, 'model_used': 'yolo26m', 'class_id': 0})
-        
-        results_epp = model_epp(img_array, conf=0.1, imgsz=640, verbose=False, half=True)
+
+        with infer_lock:
+            results_epp = model_epp(img_array, conf=0.1, imgsz=640, verbose=False, half=use_half)
         if results_epp:
             for box in results_epp[0].boxes:
                 x1, y1, x2, y2 = map(float, box.xyxy[0])
@@ -260,26 +311,29 @@ def get_ffmpeg_cmd(w, h):
     ]
 
 def camera_worker():
-    global camera_running, latest_annotated_frame, last_frame, latest_detections, _frame_count, _last_memory_cleanup
+    global camera_running, latest_annotated_frame, last_frame, latest_detections, _frame_count
     os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS'] = 'timeout;2000000'
     udp_url = "udp://0.0.0.0:5000?fifo_size=1048576&overrun_nonfatal=1&buffer_size=2048"
     proc = None
     cap = None
+    open_failures = 0
 
     try:
         while camera_running:
             with camera_lock:
                 current_source = camera_source
-                
+
             if cap is None or not cap.isOpened():
                 if current_source == 'local':
                     cap = probe_local_camera()
                 else:
                     cap = cv2.VideoCapture(udp_url, cv2.CAP_FFMPEG)
-                    
+
                 if cap is None or not cap.isOpened():
-                    time.sleep(1.5)
+                    open_failures += 1
+                    time.sleep(min(1.5 * (2 ** min(open_failures - 1, 4)), 30))
                     continue
+                open_failures = 0
                     
             ret, frame = cap.read()
             if not ret or frame is None:
@@ -287,9 +341,6 @@ def camera_worker():
                 continue
             
             _frame_count += 1
-            if time.time() - _last_memory_cleanup > 30:
-                gc.collect()
-                _last_memory_cleanup = time.time()
             
             detections = run_inference(frame)
             annotated = draw_boxes(frame, detections)
@@ -415,6 +466,7 @@ def latest_stats():
         return jsonify(last_stats.copy())
 
 @app.route('/api/save_current', methods=['POST'])
+@rate_limit(10)
 def save_current():
     with latest_frame_lock:
         frame_to_save = last_frame.copy() if last_frame is not None else None
@@ -462,12 +514,13 @@ def save_current():
         db.session.commit()
         return jsonify({'session_id': ses.id, 'saved': True})
     
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        print(f"[SAVE] Error guardando frame: {e}")
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('save_current error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/detect', methods=['POST'])
+@rate_limit(10)
 def detect():
     t0 = time.time()
     if 'image' not in request.files: return jsonify({'error': 'No imagen recibida'}), 400
@@ -536,12 +589,15 @@ def stats():
 
 @app.route('/api/detections', methods=['GET'])
 def detections_read():
-    pagina = int(request.args.get('pagina', 1))
-    limite = min(int(request.args.get('limite', 20)), 200)
+    pagina = arg_int('pagina', 1)
+    limite = arg_int('limite', 20)
     clase = request.args.get('clase', '')
     estado = request.args.get('estado', '')
     modelo = request.args.get('modelo', '')
-    conf_min = float(request.args.get('conf_min', 0))
+    try:
+        conf_min = float(request.args.get('conf_min', 0))
+    except (TypeError, ValueError):
+        abort(400)
     q = Detection.query
     if clase: q = q.filter(Detection.class_name == clase)
     if estado == 'viol': q = q.filter(Detection.is_violation == True)
@@ -565,9 +621,10 @@ def detection_create():
         db.session.add(rec)
         db.session.commit()
         return jsonify({'ok': True, 'id': rec.id, 'data': rec.to_dict()}), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/detections/<int:rid>', methods=['PUT'])
 def detection_update(rid):
@@ -578,9 +635,10 @@ def detection_update(rid):
             if field in d: setattr(rec, field, d[field])
         db.session.commit()
         return jsonify({'ok': True, 'data': rec.to_dict()})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/detections/<int:rid>', methods=['DELETE'])
 def detection_delete(rid):
@@ -589,14 +647,15 @@ def detection_delete(rid):
         db.session.delete(rec)
         db.session.commit()
         return jsonify({'ok': True, 'deleted_id': rid})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/sessions', methods=['GET'])
 def sessions_read():
-    pagina = int(request.args.get('pagina', 1))
-    limite = min(int(request.args.get('limite', 20)), 200)
+    pagina = arg_int('pagina', 1)
+    limite = arg_int('limite', 20)
     source = request.args.get('source', '')
     q = Session.query
     if source: q = q.filter(Session.source == source)
@@ -616,27 +675,34 @@ def session_get(rid):
 @app.route('/api/sessions', methods=['POST'])
 def session_create():
     d = request.get_json()
+    image_path = safe_rel_path(d.get('image_path'))
+    output_path = safe_rel_path(d.get('output_path'))
     try:
-        rec = Session(source=d.get('source'), image_path=d.get('image_path', ''), output_path=d.get('output_path', ''), duration_ms=d.get('duration_ms'), total_persons=d.get('total_persons', 0), total_epp_ok=d.get('total_epp_ok', 0))
+        rec = Session(source=d.get('source'), image_path=image_path or '', output_path=output_path or '', duration_ms=d.get('duration_ms'), total_persons=d.get('total_persons', 0), total_epp_ok=d.get('total_epp_ok', 0))
         db.session.add(rec)
         db.session.commit()
         return jsonify({'ok': True, 'id': rec.id, 'data': rec.to_dict()}), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/sessions/<int:rid>', methods=['PUT'])
 def session_update(rid):
     rec = Session.query.get_or_404(rid)
     d = request.get_json()
+    for field in ['image_path', 'output_path']:
+        if field in d:
+            d[field] = safe_rel_path(d[field])
     try:
         for field in ['source', 'image_path', 'output_path', 'duration_ms', 'total_persons', 'total_epp_ok']:
             if field in d: setattr(rec, field, d[field])
         db.session.commit()
         return jsonify({'ok': True, 'data': rec.to_dict()})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/sessions/<int:rid>', methods=['DELETE'])
 def session_delete(rid):
@@ -645,14 +711,15 @@ def session_delete(rid):
         db.session.delete(rec)
         db.session.commit()
         return jsonify({'ok': True, 'deleted_id': rid})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/alerts', methods=['GET'])
 def alerts_read():
-    pagina = int(request.args.get('pagina', 1))
-    limite = min(int(request.args.get('limite', 20)), 200)
+    pagina = arg_int('pagina', 1)
+    limite = arg_int('limite', 20)
     resolved = request.args.get('resolved', '')
     severity = request.args.get('severity', '')
     q = Alert.query
@@ -676,9 +743,10 @@ def alert_create():
         db.session.add(rec)
         db.session.commit()
         return jsonify({'ok': True, 'id': rec.id, 'data': rec.to_dict()}), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/alerts/<int:rid>', methods=['PUT'])
 def alert_update(rid):
@@ -689,9 +757,10 @@ def alert_update(rid):
             if field in d: setattr(rec, field, d[field])
         db.session.commit()
         return jsonify({'ok': True, 'data': rec.to_dict()})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/alerts/<int:rid>', methods=['DELETE'])
 def alert_delete(rid):
@@ -700,9 +769,10 @@ def alert_delete(rid):
         db.session.delete(rec)
         db.session.commit()
         return jsonify({'ok': True, 'deleted_id': rid})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/metrics', methods=['GET'])
 def metrics_read():
@@ -725,9 +795,10 @@ def metric_create():
         db.session.add(rec)
         db.session.commit()
         return jsonify({'ok': True, 'id': rec.id, 'data': rec.to_dict()}), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/metrics/<int:rid>', methods=['PUT'])
 def metric_update(rid):
@@ -738,9 +809,10 @@ def metric_update(rid):
             if field in d: setattr(rec, field, d[field])
         db.session.commit()
         return jsonify({'ok': True, 'data': rec.to_dict()})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/metrics/<int:rid>', methods=['DELETE'])
 def metric_delete(rid):
@@ -749,9 +821,10 @@ def metric_delete(rid):
         db.session.delete(rec)
         db.session.commit()
         return jsonify({'ok': True, 'deleted_id': rid})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/models', methods=['GET'])
 def models_read():
@@ -770,9 +843,10 @@ def model_create():
         db.session.add(rec)
         db.session.commit()
         return jsonify({'ok': True, 'id': rec.id, 'data': rec.to_dict()}), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/models/<int:rid>', methods=['PUT'])
 def model_update(rid):
@@ -784,9 +858,10 @@ def model_update(rid):
         rec.updated_at = get_mexico_time()
         db.session.commit()
         return jsonify({'ok': True, 'data': rec.to_dict()})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/models/<int:rid>', methods=['DELETE'])
 def model_delete(rid):
@@ -795,9 +870,10 @@ def model_delete(rid):
         db.session.delete(rec)
         db.session.commit()
         return jsonify({'ok': True, 'deleted_id': rid})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        app.logger.exception('CRUD error')
+        return jsonify({'error': 'Error interno'}), 500
 
 @app.route('/api/historial')
 def historial_compat():
@@ -924,6 +1000,8 @@ def fetch_ical_events_by_range(url, start_date, end_date):
 
 @app.route('/api/calendar/week-data')
 def calendar_week_data():
+    if not ICAL_CALENDAR_URL:
+        return jsonify({'success': False, 'error': 'Calendario no configurado'}), 503
     year = request.args.get('year', type=int)
     week = request.args.get('week', type=int)
     if not year or not week:
@@ -1003,8 +1081,9 @@ def reports_weekly():
                 compliance.append(0)
                 non_compliance.append(0)
         return jsonify({'success': True, 'days': days, 'compliance': compliance, 'non_compliance': non_compliance})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        app.logger.exception('reportes error')
+        return jsonify({'success': False, 'error': 'Error interno'}), 500
 
 @app.route('/api/reports/event-detail')
 def reports_event_detail():
@@ -1045,8 +1124,9 @@ def reports_event_detail():
         hourly_list = sorted(hourly_data.values(), key=lambda x: x['hour'])
         total_alerts = db.session.query(func.count(Alert.id)).filter(Alert.session_id.in_(session_ids)).scalar() or 0
         return jsonify({'success': True, 'event_stats': {'total_detections': total, 'violations': viol, 'correct_compliance': max(0, total - viol), 'total_alerts': total_alerts, 'compliance': compliance, 'hourly_data': hourly_list}})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+    except Exception:
+        app.logger.exception('reportes error')
+        return jsonify({'success': False, 'error': 'Error interno'}), 500
 
 @app.route('/api/reports/export', methods=['POST'])
 def export_report():
@@ -1149,14 +1229,14 @@ def export_report():
                 })
             
             max_images = 8
-            sessions_with_images = [s for s in sessions if s.output_path and os.path.exists(os.path.join(BASE_DIR, s.output_path))]
+            sessions_with_images = [s for s in sessions if s.output_path and os.path.exists(os.path.join(BASE_DIR, safe_rel_path(s.output_path)))]
             if sessions_with_images:
                 num_images = min(max_images, len(sessions_with_images))
                 step = max(1, len(sessions_with_images) // num_images)
                 selected_sessions = sessions_with_images[::step][:num_images]
-                
+
                 for s in selected_sessions:
-                    full_path = os.path.join(BASE_DIR, s.output_path)
+                    full_path = os.path.join(BASE_DIR, safe_rel_path(s.output_path))
                     ts_str = to_mexico_time(s.timestamp).strftime('%H:%M:%S') if s.timestamp else ''
                     
                     sess_dets = [d for d in detections if d.session_id == s.id]
@@ -1180,6 +1260,7 @@ def export_report():
             if not year or not week:
                 iso = datetime.now().isocalendar()
                 year, week = iso[0], iso[1]
+            year, week = int(year), int(week)
             first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
             last_day = first_day + timedelta(days=6)
             
@@ -1212,14 +1293,14 @@ def export_report():
                 Session.output_path.isnot(None)
             ).order_by(Session.timestamp.asc()).all()
             
-            sessions_with_images = [s for s in weekly_sessions if s.output_path and os.path.exists(os.path.join(BASE_DIR, s.output_path))]
+            sessions_with_images = [s for s in weekly_sessions if s.output_path and os.path.exists(os.path.join(BASE_DIR, safe_rel_path(s.output_path)))]
             if sessions_with_images:
                 num_images = min(max_images, len(sessions_with_images))
                 step = max(1, len(sessions_with_images) // num_images)
                 selected_sessions = sessions_with_images[::step][:num_images]
-                
+
                 for s in selected_sessions:
-                    full_path = os.path.join(BASE_DIR, s.output_path)
+                    full_path = os.path.join(BASE_DIR, safe_rel_path(s.output_path))
                     ts_str = to_mexico_time(s.timestamp).strftime('%d/%m/%Y %H:%M') if s.timestamp else ''
                     
                     sess_dets = Detection.query.filter_by(session_id=s.id).all()
@@ -1261,11 +1342,9 @@ def export_report():
             download_name=filename
         )
         
-    except Exception as e:
-        print(f"[EXPORT ERROR] {e}")
-        import traceback
-        traceback.print_exc()
-        return jsonify({'error': f'Error al generar el reporte: {str(e)}'}), 500
+    except Exception:
+        app.logger.exception('EXPORT error')
+        return jsonify({'error': 'Error al generar el reporte'}), 500
 
 @app.route('/api/reports/export/today', methods=['POST'])
 def export_today_redirect():
@@ -1273,7 +1352,7 @@ def export_today_redirect():
 
 @app.route('/reportes')
 def reportes_page():
-    return render_template('ModuloReportes.html')
+    return render_template('ModuloReportes.html', api_token=API_TOKEN)
 
 def seed_db():
     if ModelConfig.query.count() == 0:
@@ -1287,6 +1366,10 @@ def seed_db():
                 db.session.add(TrainingMetric(model_id=epp_model.id, epoch=ep, box_loss=bl, cls_loss=cl, dfl_loss=dl, precision=pr, recall=rc, map50=mp))
     db.session.commit()
 
+@app.errorhandler(400)
+def bad_request(e):
+    return jsonify({'error': 'Solicitud inválida'}), 400
+
 @app.errorhandler(404)
 def not_found(e):
     return jsonify({'error': 'Recurso no encontrado'}), 404
@@ -1297,15 +1380,15 @@ def server_error(e):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', api_token=API_TOKEN)
 
 @app.route('/database')
 def database():
-    return render_template('database.html')
+    return render_template('database.html', api_token=API_TOKEN)
 
 if __name__ == '__main__':
     with app.app_context():
         db.create_all()
         seed_db()
         load_models()
-    app.run(debug=True, host='0.0.0.0', port=5000, use_reloader=False)
+    app.run(debug=False, host='0.0.0.0', port=5000, use_reloader=False)

@@ -292,9 +292,10 @@ while st.session_state.camera_ok:
             last_time = current_time
 
         start_inf = time.time()
-        
-        results_person = model_person(frame, conf=CONF_PERSON, classes=[0], imgsz=IMGSZ, verbose=False, half=True)
-        results_epp    = model_epp(frame, conf=CONF_EPP, imgsz=IMGSZ, verbose=False, half=True)
+
+        use_half = model_person.device.type != 'cpu'
+        results_person = model_person(frame, conf=CONF_PERSON, classes=[0], imgsz=IMGSZ, verbose=False, half=use_half)
+        results_epp    = model_epp(frame, conf=CONF_EPP, imgsz=IMGSZ, verbose=False, half=use_half)
         
         frame_annotated = draw_detections(frame, results_person, results_epp)
         

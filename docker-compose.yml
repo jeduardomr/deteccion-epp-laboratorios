@@ -27,31 +27,26 @@ services:
     build: ./app/backend
     container_name: epp-backend
     restart: unless-stopped
-    runtime: nvidia
     environment:
       TZ: America/Mexico_City
-      NVIDIA_VISIBLE_DEVICES: all
       DB_HOST:     db
       DB_PORT:     ${MARIADB_PORT}
       DB_USER:     ${MARIADB_USER}
       DB_PASSWORD: ${MARIADB_PASSWORD}
       DB_NAME:     ${MARIADB_NAME}
       FLASK_ENV:   ${FLASK_ENV}
+      API_TOKEN:   ${API_TOKEN}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+      ICAL_CALENDAR_URL:     ${ICAL_CALENDAR_URL}
+      FFMPEG_UDP_DEST:       ${FFMPEG_UDP_DEST}
+      DEFAULT_CAMERA_SOURCE: ${DEFAULT_CAMERA_SOURCE}
     volumes:
       - ./app/backend/templates:/app/templates
       - ./app/backend/static:/app/static
-      - ./app/backend/app.py:/app/app.py
       - ./app/backend/models:/app/models
+      - ./app/backend/app.py:/app/app.py
       - ./app/backend/static/uploads:/app/static/uploads
       - ./app/backend/static/outputs:/app/static/outputs
-    devices:
-      - /dev/video0:/dev/video0
-      - /dev/video1:/dev/video1
-    group_add:
-      - "44"
-    device_cgroup_rules:
-      - 'c 81:* rmw'
-      - 'c 189:* rmw'
     ports:
       - "5000:5000"
       - "5000:5000/udp"
@@ -61,9 +56,6 @@ services:
         condition: service_healthy
     networks:
       - epp-network
-    dns:
-      - 10.40.0.1
-      - 208.67.222.222
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/stats', timeout=4)"]
       interval: 15s
@@ -72,16 +64,12 @@ services:
       start_period: 60s
 
   frontend:
+    profiles: ["app-interna"]
     build: ./app/frontend
     container_name: epp-frontend
-    runtime: nvidia
     environment:
       TZ: America/Mexico_City
-      NVIDIA_VISIBLE_DEVICES: all
       API_URL: http://backend:5000
-    devices:
-    - /dev/video0:/dev/video0
-    - /dev/video1:/dev/video1
     volumes:
       - ./app/backend/models:/app/models
       - ./app/frontend/dashboard_captura.py:/app/dashboard_captura.py
@@ -96,9 +84,35 @@ services:
     networks:
       - epp-network
     restart: unless-stopped
-    device_cgroup_rules:
-      - 'c 81:* rmw'
-      - 'c 189:* rmw'
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s
+  
+  entrenamiento:
+    profiles: ["entrenamiento"]
+    image: ultralytics/ultralytics:8.4.12
+    container_name: epp-entrenamiento
+    environment:
+      TZ: America/Mexico_City
+      YOLO_DATASETS_DIR: /workspaces/deteccioneppalimentarias
+    volumes:
+      - ./data:/workspaces/deteccioneppalimentarias/data
+      - ./data_person:/workspaces/deteccioneppalimentarias/data_person
+      - ./notebooks:/workspaces/deteccioneppalimentarias/notebooks
+      - ./training_results:/workspaces/deteccioneppalimentarias/training_results
+      - ./evaluation_results:/workspaces/deteccioneppalimentarias/evaluation_results
+      - ./models:/workspaces/deteccioneppalimentarias/models
+      - ./data:/data
+      - ./data_person:/data_person
+      - ./notebooks:/notebooks
+    working_dir: /workspaces/deteccioneppalimentarias/notebooks
+    command: ["sleep", "infinity"]
+    shm_size: 8g
+    networks:
+      - epp-network
 
 volumes:
   db_data:

@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/reportes.css') }}">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
-<body>
+<body data-api-token="{{ api_token }}">
     <nav class="navbar">
         <div class="nav-logo">EPP<span>/</span>LAB</div>
         <div class="nav-sep"></div>
