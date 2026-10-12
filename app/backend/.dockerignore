@@ -1,0 +1,7 @@
+# Excluido del build context; llega al contenedor via bind-mounts del docker-compose.yml
+models/
+static/uploads/
+static/outputs/
+raspi/
+__pycache__/
+*.pyc
