@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Reportar una vulnerabilidad
+    url: https://github.com/jeduardomr/deteccion-epp-laboratorios/security/advisories/new
+    about: No abras un issue público para fallos de seguridad. Usa el reporte privado.
+  - name: Documentación del proyecto
+    url: https://github.com/jeduardomr/deteccion-epp-laboratorios#readme
+    about: Instalación, perfiles de Docker Compose y variables de entorno.

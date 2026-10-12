@@ -15,14 +15,13 @@ app/backend/
 ├── requirements.txt       # Dependencias pinneadas
 ├── .dockerignore          # Excluye models/, uploads/, outputs/, raspi/ del build
 ├── .env.example           # Plantilla de variables (copiar a .env en la raíz)
-├── .gitignore
 ├── models/                # Pesos YOLO (ignorado por git, copiar manualmente)
 │   ├── yolo26m.pt         # Detección de personas
 │   └── modeloepp_v1.pt    # Clasificación de EPP (15 clases)
 ├── templates/
 │   ├── index.html         # Dashboard principal
 │   ├── database.html      # Gestión de base de datos
-│   ├── ModuloReportes.html# Módulo de reportes
+│   ├── ModuloReportes.html  # Módulo de reportes
 │   └── reports/report_template.html  # Plantilla del PDF
 ├── static/
 │   ├── css/  js/          # Dashboard, CRUD y reportes (vanilla JS, sin build)
