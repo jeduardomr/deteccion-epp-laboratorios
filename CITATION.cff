@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "Si usas o referencias este software, por favor cítalo así:"
+title: "Estudio Preliminar para Sistema de Detección Inteligente EPP"
+abstract: >-
+  Estudio de viabilidad de un sistema de visión por computadora para la detección
+  en tiempo real del uso correcto de Equipos de Protección Personal (EPP) en
+  laboratorios de industrias alimentarias, con referencia a la NOM-018-STPS-2015
+  y la NOM-251-SSA1-2009. Incluye doble inferencia YOLO (personas y EPP), API
+  Flask con panel web, base de datos MariaDB, reportes PDF y captura desde
+  cámara local o nodo Raspberry Pi.
+type: software
+authors:
+  - name: "jeduardomr"
+    website: "https://github.com/jeduardomr"
+license: CC-BY-NC-ND-4.0
+repository-code: "https://github.com/jeduardomr/deteccion-epp-laboratorios"
+url: "https://github.com/jeduardomr/deteccion-epp-laboratorios"
+date-released: 2026-10-11
+keywords:
+  - detección de equipos de protección personal
+  - EPP
+  - YOLO
+  - visión por computadora
+  - seguridad industrial
+  - industria alimentaria
+  - NOM-018-STPS-2015
+  - NOM-251-SSA1-2009

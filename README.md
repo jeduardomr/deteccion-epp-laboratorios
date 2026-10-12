@@ -91,11 +91,12 @@ Tres perfiles Docker Compose independientes (no simultáneos):
 │   │   ├── templates/  static/   # Web (HTML/CSS/JS, uploads/, outputs/)
 │   │   └── raspi/          # Nodo Raspberry Pi (ver su README)
 │   ├── frontend/           # App Streamlit interna (ver su README)
-│   └── db/init/setup_db.sql# Esquema inicial de MariaDB
+│   └── db/init/setup_db.sql   # Esquema inicial de MariaDB
 ├── data/  data_person/     # Datasets (ignorado por git)
 ├── notebooks/              # Jupyter + retrain.py
 ├── models/                 # Pesos y corridas de entrenamiento (ignorado por git)
-├── training_results/  evaluation_results/
+├── training_results/       # Corridas y pesos del entrenamiento
+├── evaluation_results/     # Métricas, curvas y matrices de confusión
 ├── .devcontainer/          # Devcontainer de entrenamiento (raíz)
 ├── .env                    # Variables locales (no versionado)
 ├── .env.example            # Plantilla de .env (copiar y rellenar)
@@ -130,7 +131,15 @@ Tres perfiles Docker Compose independientes (no simultáneos):
    > **Sin `API_TOKEN` la API no responde:** todas las rutas `/api/*` devuelven `401`.
    > El `printf` con `\n` inicial evita que el token se pegue a la línea anterior.
 
-3. **Coloca los modelos YOLO** en `app/backend/models/` (`yolo26m.pt`, `modeloepp_v1.pt`). Están ignorados por git por su tamaño; consíguelos del release del proyecto o entrena los tuyos (ver `notebooks/`).
+3. **Coloca los modelos YOLO** en `app/backend/models/`: `yolo26m.pt` (detección de
+   personas) y `modeloepp_v1.pt` (clasificación de EPP, 15 clases). Pesan ~85 MB y
+   **no se obtienen con `git clone`** — el repositorio versiona código y esquema, no
+   pesos (ver [Limitaciones conocidas](#limitaciones-conocidas)).
+
+   > El repositorio es **privado**: pide acceso a quien lo mantiene y baja los pesos
+   > del release del proyecto. Si prefieres trabajar con modelos propios, reentrena
+   > levantando el perfil de entrenamiento y copia los `.pt` resultantes a
+   > `app/backend/models/`.
 
 4. **Levanta el perfil que necesites:**
 
@@ -170,7 +179,11 @@ Tres perfiles Docker Compose independientes (no simultáneos):
    Única excepción: `GET /api/stats` es público porque lo consulta el healthcheck
    de Docker (devuelve sólo contadores).
 
-6. **Detener:** `docker compose down` (añade `-v` para borrar también los datos).
+6. **Detener:** `docker compose down`.
+
+   > **No añadas `-v` sin pensar.** Borra el volumen `db_data`: se pierden **todas**
+   > las sesiones, detecciones y alertas registradas. Es irreversible; si solo
+   > quieres reiniciar el stack, `docker compose down` es suficiente.
 
 Tras editar `app.py`, `templates/` o `static/`, basta con `docker compose restart backend`; reconstruye (`--build`) solo si cambias un `Dockerfile` o su `requirements.txt`.
 
@@ -211,7 +224,7 @@ Abrir la carpeta correspondiente en VS Code → *Reopen in Container*.
 - **Umbrales de `model_config` no aplicados:** la inferencia usa confianza fija (0.25 personas, 0.1 EPP); el CRUD de configuración solo persiste valores.
 - **Sin asociación persona↔EPP:** el cumplimiento se calcula globalmente, no por persona detectada.
 - **Dependencia de red externa:** Chart.js, iconos y el iframe del calendario cargan desde CDN/Google; sin internet el dashboard pierde gráficas.
-- **Datasets y pesos no versionados:** `data/`, `data_person/`, `models/` y `*.pt` están en `.gitignore`; el repo solo versiona código y esquema.
+- **Datasets y pesos no versionados:** `data/`, `data_person/`, `models/`, `app/backend/models/*.pt` y `notebooks/` están en `.gitignore`; el repo solo versiona código y esquema. Un clon no incluye los pesos ni las notebooks de entrenamiento.
 - **Métricas iniciales de ejemplo:** si la tabla de métricas está vacía, el backend inserta 6 épocas de muestra (no son de un entrenamiento real).
 
 ## Normatividad
