@@ -1,97 +1,70 @@
-# Byte-compiled / optimized / DLL files
+# ── Secretos ──────────────────────────────────────────────────────────────
+# Nunca se versionan. El único archivo de este patrón que sí se versiona es
+# la plantilla .env.example (raíz y app/*/.env.example).
+.env*
+!.env.example
+
+# ── Python ─────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
-
-# Distribution / packaging
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-
-# Environments
-.env
-.venv
-env/
-epp-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-
-# Virtual Environment for Frontend (if any)
-node_modules/
-
-# IDE
-.vscode/
-.idea/
-
-# Jupyter Notebook
 .ipynb_checkpoints/
 *.ipynb
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
 
-# Project specific - DATA and MODELS
-backup/
+# ── Entornos virtuales ─────────────────────────────────────────────────────
+# Anclados a la raíz: sin "/", "env/" también mataría un paquete llamado env/.
+.venv/
+venv/
+/env/
+/ENV/
+/epp-env/
+
+# ── Datos, modelos y artefactos de entrenamiento ──────────────────────────
+# Política documentada en README.md ("Limitaciones conocidas"): el repo solo
+# versiona código y esquema. Los pesos se distribuyen fuera del repositorio.
 /data/
-data_person/
-/evaluation_results/
+/data_person/
 /models/
 /notebooks/
-/src/
+/evaluation_results/
 /training_results/
-!models/yolo26m.pt
-!models/final/epp_production/model_epp_v26.pt
-!/model_epp_v26.pt
-*model_epp_v26.pt
-weights/
-images/
-labels/
-outputs/
-uploads/
+/runs/
+*.onnx
+*.engine
+wandb/
+# Los .pt de app/backend/models/ se sacaron del historial con git filter-repo
+# (19-10-2026). Si los vuelves a agregar, versiona con Git LFS.
+/app/backend/models/*.pt
 
-# Docker specific (optional, but safe)
-.dockerignore
-**/.dockerignore
-/.devcontainer/
-
-# Logs and databases
+# ── Datos de runtime de los servicios ─────────────────────────────────────
+/backup/
+/app/backup/
+/app/backend/static/uploads/
+/app/backend/static/outputs/
+/app/frontend/models/*
+!/app/frontend/models/.gitkeep
 *.log
-*.sql
-!app/db/init/setup_db.sql
-*.sqlite
-db.sqlite3
 
-# OS generated files
+# ── SQL ────────────────────────────────────────────────────────────────────
+# El esquema de MariaDB que monta docker-compose sí se versiona.
+*.sql
+!/app/db/init/*.sql
+
+# ── Editores y sistema operativo ───────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
 .DS_Store
-.DS_Store?
 ._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
 Thumbs.db
 
-# Backend specific (if you have a virtual env inside)
-backend/__pycache__/
-backend/*.pyc
-backend/.env
-
-# Frontend specific
-frontend/__pycache__/
-frontend/*.pyc
-frontend/.env
-
-# Excluir archivos de entorno específicos de cada desarrollador (opcional)
-docker-compose.override.yml
-
+# ── Infraestructura local ─────────────────────────────────────────────────
+# Específica de cada máquina (override de Compose + devcontainer con GPU/rutas locales).
+/docker-compose.override.yml
+/.devcontainer/
