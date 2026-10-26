@@ -5,7 +5,7 @@ PyMySQL==1.1.0
 SQLAlchemy==2.0.23
 opencv-python-headless==4.8.1.78
 ultralytics==8.4.30
-numpy==1.26.2
+numpy==2.5.4
 WeasyPrint==62.3
 pydyf==0.10.0
 Jinja2==3.1.2
