@@ -40,8 +40,15 @@
                 </div>
             </div>
             <div class="card-body p-0">
-                <iframe class="calendar-iframe" src="https://calendar.google.com/calendar/embed?height=400&amp;wkst=2&amp;bgcolor=%23D81B60&amp;ctz=America/Mexico_City&amp;mode=WEEK&amp;src=ZDlsODFjZnQ2b2hqNDZzZzhpcW8wYjJkY29AZ3JvdXAuY2FsZW5kYXIuZ29vZ2xlLmNvbQ&amp;color=%23D81B60" style="border:0;" title="Calendario Semanal"></iframe>
-                
+                {% if calendar_embed_url %}
+                <iframe class="calendar-iframe" src="{{ calendar_embed_url }}" style="border:0;" title="Calendario Semanal"></iframe>
+                {% else %}
+                <div class="calendar-empty">
+                    <i class="bi bi-calendar-x me-2"></i>Sin calendario configurado.
+                    <a href="/">Agrégalo en Configuración</a>.
+                </div>
+                {% endif %}
+
                 <div class="class-selector">
                     <div class="stat-label mb-2"><i class="bi bi-list-check me-2"></i>Clases de esta semana</div>
                     <div id="classesList">

@@ -373,6 +373,21 @@
                 </div>
             </div>
 
+            <div class="card mb">
+                <div class="card-head">
+                    <div class="card-title">Calendario de reportes</div>
+                </div>
+                <div class="card-body">
+                    <div class="config-row" style="border-bottom:none;flex-wrap:wrap;">
+                        <span class="config-label">Enlace de Google Calendar</span>
+                        <input type="url" id="calendarUrl" class="inp" style="flex:1;min-width:0;" placeholder="https://calendar.google.com/calendar/...">
+                        <button class="btn sm" onclick="saveCalendar()">Guardar</button>
+                        <button class="btn sm" onclick="deleteCalendar()">Borrar</button>
+                    </div>
+                    <p class="page-sub" id="calendarStatus">Sin configurar</p>
+                </div>
+            </div>
+
             <div class="card">
                 <div class="card-head">
                     <div class="card-title">Estado del sistema</div>

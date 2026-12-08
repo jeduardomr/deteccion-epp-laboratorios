@@ -97,21 +97,26 @@ async function loadWeekData(year, week) {
     EPP.setText('syncBadge', 'Sincronizando');
 
     try {
-        const [calRes, summaryRes] = await Promise.all([
+        const [calRes, summaryRes] = await Promise.allSettled([
             EPP.apiFetch(`/api/calendar/week-data?year=${year}&week=${week}`),
             EPP.apiFetch(`/api/reports/week-summary?year=${year}&week=${week}`)
         ]);
 
-        if (calRes.success) {
-            calendarEvents = calRes.days || {};
+        if (calRes.status === 'fulfilled' && calRes.value.success) {
+            calendarEvents = calRes.value.days || {};
             renderClassesList(calendarEvents);
+        } else {
+            const msg = calRes.status === 'rejected' && calRes.reason?.message === 'Calendario no configurado'
+                ? 'Sin calendario configurado — agrégalo en Configuración'
+                : 'Error al cargar el calendario';
+            EPP.setHTML('classesList', `<div class="text-center" style="color:var(--text3);padding:20px;">${msg}</div>`);
         }
 
-        if (summaryRes.success) {
-            updateWeekSummary(summaryRes);
+        if (summaryRes.status === 'fulfilled' && summaryRes.value.success) {
+            updateWeekSummary(summaryRes.value);
         }
 
-        EPP.setText('syncBadge', 'Sincronizado');
+        EPP.setText('syncBadge', calRes.status === 'fulfilled' ? 'Sincronizado' : 'Sin calendario');
     } catch (e) {
         console.error('Error:', e);
         EPP.setHTML('classesList', '<div class="text-center" style="color:var(--text3);padding:20px;">Error al cargar datos</div>');

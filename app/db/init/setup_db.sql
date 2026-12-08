@@ -91,4 +91,13 @@ CREATE TABLE IF NOT EXISTS training_metrics (
         REFERENCES model_config(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- ── Tabla: configuración del calendario de reportes ──────────
+CREATE TABLE IF NOT EXISTS calendar_config (
+    id         INT          NOT NULL AUTO_INCREMENT,
+    url        VARCHAR(512) NOT NULL,
+    updated_at DATETIME     DEFAULT CURRENT_TIMESTAMP
+                            ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 SELECT 'Tablas creadas correctamente en epp_db' AS resultado;

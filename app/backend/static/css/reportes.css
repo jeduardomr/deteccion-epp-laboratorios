@@ -11,6 +11,21 @@
     display: block;
 }
 
+.calendar-empty {
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text3);
+    font-size: 13px;
+    border-bottom: 1px solid var(--border);
+}
+
+.calendar-empty a {
+    color: var(--accent);
+    margin-left: 4px;
+}
+
 .class-selector {
     padding: 15px 20px;
     border-top: 1px solid var(--border);

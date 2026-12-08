@@ -11,20 +11,12 @@ import io
 import re
 import subprocess
 import gc
-import matplotlib
 from datetime import datetime, timedelta
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, quote, unquote, urlparse, parse_qs
 from flask import Flask, request, jsonify, render_template, redirect, Response, send_file, abort
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import func, cast, Date, case
-from reportlab.lib.pagesizes import letter
-from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Image
-matplotlib.use('Agg')
-import matplotlib.pyplot as plt
 from weasyprint import HTML
 
 MEXICO_TZ = pytz.timezone('America/Mexico_City')
@@ -38,7 +30,7 @@ def to_mexico_time(dt):
     return dt.astimezone(MEXICO_TZ)
 
 app = Flask(__name__, template_folder='templates', static_folder='static')
-CORS(app, resources={r'/api/*': {'origins': os.environ.get('ALLOWED_ORIGINS', '').split(',')}})
+CORS(app, resources={r'/api/*': {'origins': [o for o in os.environ.get('ALLOWED_ORIGINS', '').split(',') if o]}})
 
 API_TOKEN = os.getenv('API_TOKEN', '')
 
@@ -95,10 +87,13 @@ def rate_limit(max_per_min):
     return deco
 
 DB_USER = os.getenv('DB_USER', 'root')
-DB_PASSWORD = os.getenv('DB_PASSWORD', 'password')
+DB_PASSWORD = os.getenv('DB_PASSWORD', '')
 DB_HOST = os.getenv('DB_HOST', 'localhost')
 DB_PORT = os.getenv('DB_PORT', '3306')
 DB_NAME = os.getenv('DB_NAME', 'epp_db')
+
+if not DB_PASSWORD:
+    raise RuntimeError('DB_PASSWORD vacío: defínelo en el .env (MARIADB_PASSWORD)')
 
 app.config['SQLALCHEMY_DATABASE_URI'] = f'mysql+pymysql://{quote_plus(DB_USER)}:{quote_plus(DB_PASSWORD)}@{DB_HOST}:{DB_PORT}/{DB_NAME}?charset=utf8mb4'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
@@ -114,7 +109,50 @@ PERSON_COLOR = (255, 0, 0)
 EPP_COLORS = {1: (0, 0, 200), 2: (0, 100, 200), 3: (0, 200, 0), 4: (0, 150, 150), 5: (200, 0, 200), 6: (150, 0, 150), 7: (200, 200, 0), 8: (100, 100, 0), 9: (200, 0, 100), 10: (150, 0, 80), 11: (0, 165, 255), 12: (0, 100, 200), 13: (128, 0, 128), 14: (80, 0, 80)}
 
 ICAL_CALENDAR_URL = os.getenv('ICAL_CALENDAR_URL', '')
-FFMPEG_UDP_DEST = os.getenv('FFMPEG_UDP_DEST', 'udp://10.42.0.1:6000?pkt_size=1316')
+FFMPEG_UDP_DEST = os.getenv('FFMPEG_UDP_DEST') or 'udp://10.42.0.1:6000?pkt_size=1316'
+
+CALENDAR_ID_RE = re.compile(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$')
+
+def calendar_id(raw):
+    """Acepta un ID, un enlace embed, un enlace cid o un .ics de Google Calendar."""
+    raw = (raw or '').strip()
+    if CALENDAR_ID_RE.match(raw):
+        return raw
+    u = urlparse(raw)
+    if u.scheme not in ('http', 'https') or u.netloc != 'calendar.google.com':
+        return None
+    m = re.search(r'/calendar/ical/([^/]+)/', u.path)
+    if m:
+        return unquote(m.group(1))
+    for key in ('src', 'cid'):
+        val = (parse_qs(u.query).get(key) or [''])[0]
+        if CALENDAR_ID_RE.match(val):
+            return val
+        try:
+            val = val.replace(' ', '+')
+            decoded = base64.b64decode(val + '=' * (-len(val) % 4)).decode()
+        except Exception:
+            continue
+        if CALENDAR_ID_RE.match(decoded):
+            return decoded
+    return None
+
+def calendar_embed_url(raw):
+    cid = calendar_id(raw)
+    if not cid:
+        return ''
+    src = base64.b64encode(cid.encode()).decode().rstrip('=')
+    return ('https://calendar.google.com/calendar/embed?'
+            f'src={quote(src, safe="")}&ctz=America/Mexico_City&mode=WEEK&wkst=2'
+            '&bgcolor=%23D81B60&color=%23D81B60&height=400')
+
+def calendar_ical_url(raw):
+    raw = (raw or '').strip()
+    u = urlparse(raw)
+    if u.scheme in ('http', 'https') and u.netloc == 'calendar.google.com' and u.path.endswith('.ics'):
+        return raw
+    cid = calendar_id(raw)
+    return f'https://calendar.google.com/calendar/ical/{quote(cid, safe="@")}/public/basic.ics' if cid else ''
 
 class ModelConfig(db.Model):
     __tablename__ = 'model_config'
@@ -195,9 +233,18 @@ class TrainingMetric(db.Model):
     def to_dict(self):
         return {'id': self.id, 'model_id': self.model_id, 'epoch': self.epoch, 'box_loss': self.box_loss, 'cls_loss': self.cls_loss, 'dfl_loss': self.dfl_loss, 'precision': self.precision, 'recall': self.recall, 'map50': self.map50, 'map50_95': self.map50_95}
 
+class CalendarConfig(db.Model):
+    __tablename__ = 'calendar_config'
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    url = db.Column(db.String(512), nullable=False)
+    updated_at = db.Column(db.DateTime, default=get_mexico_time, onupdate=get_mexico_time)
+
+def configured_calendar():
+    return CalendarConfig.query.first()
+
 model_person = None
 model_epp = None
-camera_source = os.getenv('DEFAULT_CAMERA_SOURCE', 'local')
+camera_source = os.getenv('DEFAULT_CAMERA_SOURCE') or 'local'
 camera_running = False
 camera_thread = None
 latest_annotated_frame = None
@@ -490,7 +537,7 @@ def save_current():
         out_path_rel = None
         
         if save_images:
-            ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+            ts = get_mexico_time().strftime('%Y%m%d_%H%M%S_%f')
             in_path = os.path.join(UPLOAD_FOLDER, f'in_{ts}.jpg')
             out_path = os.path.join(OUTPUT_FOLDER, f'out_{ts}.jpg')
             cv2.imwrite(in_path, frame_to_save)
@@ -543,7 +590,7 @@ def detect():
     in_path_rel = None
     out_path_rel = None
     if save_images:
-        ts = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+        ts = get_mexico_time().strftime('%Y%m%d_%H%M%S_%f')
         in_path = os.path.join(UPLOAD_FOLDER, f'in_{ts}.jpg')
         out_path = os.path.join(OUTPUT_FOLDER, f'out_{ts}.jpg')
         cv2.imwrite(in_path, img)
@@ -900,6 +947,30 @@ def config_compat():
 def config_update_compat(cid):
     return model_update(cid)
 
+@app.route('/api/calendar', methods=['GET'])
+def calendar_get():
+    cfg = configured_calendar()
+    return jsonify({'configured': bool(cfg), 'url': cfg.url if cfg else '',
+                    'embed_url': calendar_embed_url(cfg.url) if cfg else ''})
+
+@app.route('/api/calendar', methods=['POST'])
+def calendar_save():
+    raw = (request.get_json(silent=True) or {}).get('url') or ''
+    raw = raw.strip() if isinstance(raw, str) else ''
+    if not calendar_id(raw):
+        return jsonify({'error': 'Enlace de Google Calendar no válido'}), 400
+    cfg = configured_calendar() or CalendarConfig()
+    cfg.url = raw
+    db.session.add(cfg)
+    db.session.commit()
+    return jsonify({'ok': True, 'embed_url': calendar_embed_url(raw)})
+
+@app.route('/api/calendar', methods=['DELETE'])
+def calendar_delete():
+    CalendarConfig.query.delete()
+    db.session.commit()
+    return jsonify({'ok': True})
+
 DIAS_SEMANA_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
 
 def fetch_ical_events_by_range(url, start_date, end_date):
@@ -1000,16 +1071,19 @@ def fetch_ical_events_by_range(url, start_date, end_date):
 
 @app.route('/api/calendar/week-data')
 def calendar_week_data():
-    if not ICAL_CALENDAR_URL:
+    cfg = configured_calendar()
+    ical_url = calendar_ical_url(cfg.url) if cfg else ''
+    ical_url = ical_url or ICAL_CALENDAR_URL
+    if not ical_url:
         return jsonify({'success': False, 'error': 'Calendario no configurado'}), 503
     year = request.args.get('year', type=int)
     week = request.args.get('week', type=int)
     if not year or not week:
-        iso = datetime.now().isocalendar()
+        iso = get_mexico_time().isocalendar()
         year, week = iso[0], iso[1]
     first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
     last_day = first_day + timedelta(days=6)
-    events = fetch_ical_events_by_range(ICAL_CALENDAR_URL, first_day, last_day)
+    events = fetch_ical_events_by_range(ical_url, first_day, last_day)
     days_data = {}
     for i in range(7):
         curr = first_day + timedelta(days=i)
@@ -1022,7 +1096,7 @@ def reports_week_summary():
     year = request.args.get('year', type=int)
     week = request.args.get('week', type=int)
     if not year or not week:
-        iso = datetime.now().isocalendar()
+        iso = get_mexico_time().isocalendar()
         year, week = iso[0], iso[1]
     first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
     last_day = first_day + timedelta(days=6)
@@ -1049,7 +1123,7 @@ def reports_weekly():
         year = request.args.get('year', type=int)
         week = request.args.get('week', type=int)
         if not year or not week:
-            iso = datetime.now().isocalendar()
+            iso = get_mexico_time().isocalendar()
             year, week = iso[0], iso[1]
         first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
         last_day = first_day + timedelta(days=6)
@@ -1258,7 +1332,7 @@ def export_report():
             year = data.get('year')
             week = data.get('week')
             if not year or not week:
-                iso = datetime.now().isocalendar()
+                iso = get_mexico_time().isocalendar()
                 year, week = iso[0], iso[1]
             year, week = int(year), int(week)
             first_day = datetime.strptime(f'{year}-W{week}-1', '%G-W%V-%u').date()
@@ -1352,7 +1426,9 @@ def export_today_redirect():
 
 @app.route('/reportes')
 def reportes_page():
-    return render_template('ModuloReportes.html', api_token=API_TOKEN)
+    cfg = configured_calendar()
+    return render_template('ModuloReportes.html', api_token=API_TOKEN,
+                           calendar_embed_url=calendar_embed_url(cfg.url) if cfg else '')
 
 def seed_db():
     if ModelConfig.query.count() == 0:

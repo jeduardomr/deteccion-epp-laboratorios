@@ -399,8 +399,8 @@ async function loadConfig() {
     const resp = await EPP.apiFetch('/api/config');
     const cfgs = Array.isArray(resp) ? resp : (resp.data || []);
     cfgs.forEach(cfg => {
-      const cs = document.getElementById(`conf_${cfg.id}_range`), cv = document.getElementById(`confVal_${cfg.id}`);
-      const is = document.getElementById(`iou_${cfg.id}_range`), iv = document.getElementById(`iouVal_${cfg.id}`);
+      const cs = document.getElementById(`conf_${cfg.id}`), cv = document.getElementById(`confVal_${cfg.id}`);
+      const is = document.getElementById(`iou_${cfg.id}`), iv = document.getElementById(`iouVal_${cfg.id}`);
       if (cs) { cs.value = cfg.conf_threshold; if (cv) cv.textContent = cfg.conf_threshold; }
       if (is) { is.value = cfg.iou_threshold; if (iv) iv.textContent = cfg.iou_threshold; }
     });
@@ -408,12 +408,40 @@ async function loadConfig() {
 }
 
 async function saveConfig(id) {
-  const conf = parseFloat(document.getElementById(`conf_${id}_range`)?.value || 0);
-  const iou = parseFloat(document.getElementById(`iou_${id}_range`)?.value || 0);
+  const conf = parseFloat(document.getElementById(`conf_${id}`)?.value || 0);
+  const iou = parseFloat(document.getElementById(`iou_${id}`)?.value || 0);
   try {
     await EPP.apiFetch(`/api/config/${id}`, { method: 'PUT', body: JSON.stringify({ conf_threshold: conf, iou_threshold: iou }) });
     EPP.toast('ok', 'Configuración guardada');
   } catch { EPP.toast('err', 'Error guardando config'); }
+}
+
+async function loadCalendar() {
+  try {
+    const c = await EPP.apiFetch('/api/calendar');
+    document.getElementById('calendarUrl').value = c.url || '';
+    document.getElementById('calendarStatus').textContent = c.configured
+      ? 'Calendario configurado — se muestra en Reportes.'
+      : 'Sin configurar — Reportes mostrará el calendario vacío.';
+  } catch (e) { console.error('loadCalendar:', e); }
+}
+
+async function saveCalendar() {
+  const url = document.getElementById('calendarUrl').value.trim();
+  if (!url) { EPP.toast('err', 'Pega el enlace del calendario'); return; }
+  try {
+    await EPP.apiFetch('/api/calendar', { method: 'POST', body: JSON.stringify({ url }) });
+    EPP.toast('ok', 'Calendario guardado');
+    loadCalendar();
+  } catch (e) { EPP.toast('err', e.message || 'Enlace no válido'); }
+}
+
+async function deleteCalendar() {
+  try {
+    await EPP.apiFetch('/api/calendar', { method: 'DELETE' });
+    EPP.toast('ok', 'Calendario eliminado');
+    loadCalendar();
+  } catch { EPP.toast('err', 'Error eliminando calendario'); }
 }
 
 function updateChartColorsTheme(chart) {
@@ -440,6 +468,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const img = document.getElementById('videoStream');
   if (img) img.src = '';
   loadConfig();
+  loadCalendar();
 
   const themeBtn = document.querySelector('[data-theme-icon]');
   if (themeBtn) {
