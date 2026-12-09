@@ -1,0 +1,75 @@
+{
+  "name": "EPP-Raiz (Entrenamiento y Notebooks)",
+  "image": "ultralytics/ultralytics:8.4.12",
+  "runArgs": [
+    "--gpus=all",
+    "--runtime=nvidia",
+    "--shm-size=8g",
+    "--ipc=host"
+  ],
+  "mounts": [
+    "source=vscode-server-raiz,target=/root/.vscode-server,type=volume"
+  ],
+  "containerEnv": {
+    "PROJECT_ROOT": "${containerWorkspaceFolder}",
+    "PYTHONPATH": "/workspaces/deteccioneppalimentarias:/workspaces/deteccioneppalimentarias/notebooks",
+    "TZ": "America/Mexico_City"
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/deteccioneppalimentarias,type=bind,consistency=cached",
+  "workspaceFolder": "/workspaces/deteccioneppalimentarias/notebooks",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "workbench.colorTheme": "Dark+",
+        "python.defaultInterpreterPath": "/usr/bin/python3",
+        "jupyter.jupyterServerType": "local",
+        "python.linting.enabled": true,
+        "python.linting.pylintEnabled": true,
+        "python.analysis.typeCheckingMode": "basic",
+        "python.formatting.provider": "black",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+          "source.organizeImports": "explicit"
+        },
+        "files.exclude": {
+          "**/__pycache__": true,
+          "**/*.pyc": true
+        },
+        "files.watcherExclude": {
+          "**/data/**": true,
+          "**/data_person/**": true,
+          "**/models/**": true,
+          "**/training_results/**": true,
+          "**/evaluation_results/**": true
+        },
+        "search.exclude": {
+          "**/data/**": true,
+          "**/data_person/**": true,
+          "**/models/**": true,
+          "**/training_results/**": true,
+          "**/evaluation_results/**": true
+        },
+        "jupyter.outputFontSize": "11"
+      },
+      "extensions": [
+        "ms-python.python",
+        "ms-python.vscode-pylance",
+        "ms-python.black-formatter",
+        "ms-python.isort",
+        "ms-toolsai.jupyter",
+        "ms-toolsai.jupyter-renderers",
+        "ms-toolsai.jupyter-keymap",
+        "ms-azuretools.vscode-docker",
+        "eamodio.gitlens",
+        "streetsidesoftware.code-spell-checker",
+        "usernamehw.errorlens",
+        "ms-vscode-remote.remote-containers"
+      ]
+    }
+  },
+  "forwardPorts": [],
+  "initializeCommand": "echo 'Contenedor de entrenamiento (raiz) listo'",
+  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt 2>/dev/null || echo 'requirements.txt ya satisfecho por la imagen ultralytics'",
+  "postStartCommand": "echo '=== EPP Entrenamiento ===' && nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo 'GPU no detectable' && echo '' && echo 'Carpetas de trabajo:' && ls -d data data_person models notebooks training_results evaluation_results 2>/dev/null",
+  "remoteUser": "root"
+}

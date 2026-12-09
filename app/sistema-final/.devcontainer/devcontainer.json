@@ -1,0 +1,62 @@
+{
+  "name": "EPP-Backend (Sistema Final)",
+  "image": "ultralytics/ultralytics:8.4.12",
+  "runArgs": [
+    "--gpus=all",
+    "--runtime=nvidia",
+    "--shm-size=8g",
+    "--ipc=host",
+    "--privileged",
+    "-v",
+    "/dev:/dev:rslave",
+    "--device-cgroup-rule=c 81:* rmw",
+    "--device-cgroup-rule=c 189:* rmw"
+  ],
+  "mounts": [
+    "source=vscode-server-backend,target=/root/.vscode-server,type=volume"
+  ],
+  "containerEnv": {
+    "PROJECT_ROOT": "${containerWorkspaceFolder}",
+    "FLASK_ENV": "development"
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/deteccioneppalimentarias,type=bind,consistency=cached",
+  "workspaceFolder": "/workspaces/deteccioneppalimentarias/app/sistema-final",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "workbench.colorTheme": "Monokai Dimmed",
+        "python.defaultInterpreterPath": "/usr/bin/python3",
+        "python.linting.enabled": true,
+        "python.linting.pylintEnabled": true,
+        "python.formatting.provider": "black",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+          "source.organizeImports": "explicit"
+        },
+        "files.exclude": {
+          "**/__pycache__": true,
+          "**/*.pyc": true,
+          "static/uploads": true,
+          "static/outputs": true
+        }
+      },
+      "extensions": [
+        "ms-python.python",
+        "ms-python.pylint",
+        "ms-python.black-formatter",
+        "ms-toolsai.jupyter",
+        "ms-azuretools.vscode-docker",
+        "rangav.vscode-thunder-client",
+        "streetsidesoftware.code-spell-checker",
+        "usernamehw.errorlens"
+      ]
+    }
+  },
+  "forwardPorts": [
+    5000,
+    6000
+  ],
+  "initializeCommand": "echo 'Backend: preparando contenedor'",
+  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt",
+  "remoteUser": "root"
+}

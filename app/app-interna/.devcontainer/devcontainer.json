@@ -1,0 +1,50 @@
+{
+  "name": "EPP-AppInterna (Captura)",
+  "image": "ultralytics/ultralytics:8.4.12",
+  "runArgs": [
+    "--gpus=all",
+    "--runtime=nvidia",
+    "--shm-size=4g",
+    "--ipc=host"
+  ],
+  "mounts": [
+    "source=vscode-server-app-interna,target=/root/.vscode-server,type=volume"
+  ],
+  "containerEnv": {
+    "PROJECT_ROOT": "${containerWorkspaceFolder}"
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspaces/deteccioneppalimentarias,type=bind,consistency=cached",
+  "workspaceFolder": "/workspaces/deteccioneppalimentarias/app/app-interna",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "workbench.colorTheme":"Red",
+        "python.defaultInterpreterPath": "/usr/bin/python3",
+        "python.linting.enabled": true,
+        "python.linting.pylintEnabled": true,
+        "python.formatting.provider": "black",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+          "source.organizeImports": "explicit"
+        },
+        "files.exclude": {
+          "**/__pycache__": true,
+          "**/*.pyc": true
+        }
+      },
+      "extensions": [
+        "ms-python.python",
+        "ms-python.pylint",
+        "ms-python.black-formatter",
+        "ms-toolsai.jupyter",
+        "ms-azuretools.vscode-docker",
+        "streetsidesoftware.code-spell-checker",
+        "usernamehw.errorlens"
+      ]
+    }
+  },
+  "forwardPorts": [8501],
+  "initializeCommand": "echo 'App interna: preparando contenedor'",
+  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt",
+  "remoteUser": "root"
+}

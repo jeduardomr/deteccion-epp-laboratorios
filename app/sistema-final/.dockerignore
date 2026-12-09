@@ -1,0 +1,7 @@
+# Llega por bind-mount en compose, no va en la imagen
+models/
+static/uploads/
+static/outputs/
+raspi/
+__pycache__/
+*.pyc

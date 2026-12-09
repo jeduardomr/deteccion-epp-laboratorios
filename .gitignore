@@ -1,10 +1,8 @@
-# ── Secretos ──────────────────────────────────────────────────────────────
-# Nunca se versionan. El único archivo de este patrón que sí se versiona es
-# la plantilla .env.example (raíz y app/*/.env.example).
+# Secretos: el .env.example sí se versiona
 .env*
 !.env.example
 
-# ── Python ─────────────────────────────────────────────────────────────────
+# Python
 __pycache__/
 *.py[cod]
 *$py.class
@@ -16,17 +14,14 @@ __pycache__/
 htmlcov/
 .ruff_cache/
 
-# ── Entornos virtuales ─────────────────────────────────────────────────────
-# Anclados a la raíz: sin "/", "env/" también mataría un paquete llamado env/.
+# Entornos virtuales (con / para no bloquear un paquete llamado env)
 .venv/
 venv/
 /env/
 /ENV/
 /epp-env/
 
-# ── Datos, modelos y artefactos de entrenamiento ──────────────────────────
-# Política documentada en README.md ("Limitaciones conocidas"): el repo solo
-# versiona código y esquema. Los pesos se distribuyen fuera del repositorio.
+# Datos y artefactos de entrenamiento: fuera del repo, ver README
 /data/
 /data_person/
 /models/
@@ -37,25 +32,23 @@ venv/
 *.onnx
 *.engine
 wandb/
-# Los .pt de app/backend/models/ se sacaron del historial con git filter-repo
-# (19-10-2026). Si los vuelves a agregar, versiona con Git LFS.
-/app/backend/models/*.pt
+# Si un .pt vuelve al repo, va con Git LFS
+*.pt
 
-# ── Datos de runtime de los servicios ─────────────────────────────────────
+# Runtime de los servicios
 /backup/
 /app/backup/
-/app/backend/static/uploads/
-/app/backend/static/outputs/
-/app/frontend/models/*
-!/app/frontend/models/.gitkeep
+/app/sistema-final/static/uploads/
+/app/sistema-final/static/outputs/
+/app/app-interna/models/*
+!/app/app-interna/models/.gitkeep
 *.log
 
-# ── SQL ────────────────────────────────────────────────────────────────────
-# El esquema de MariaDB que monta docker-compose sí se versiona.
+# Solo se versiona el esquema que usa compose
 *.sql
 !/app/db/init/*.sql
 
-# ── Editores y sistema operativo ───────────────────────────────────────────
+# Editores y SO
 .vscode/
 .idea/
 *.swp
@@ -64,7 +57,29 @@ wandb/
 ._*
 Thumbs.db
 
-# ── Infraestructura local ─────────────────────────────────────────────────
-# Específica de cada máquina (override de Compose + devcontainer con GPU/rutas locales).
-/docker-compose.override.yml
-/.devcontainer/
+# Investigación: solo el PDF compilado y su miniatura
+/docs/investigacion/*
+!/docs/investigacion/bases-y-fundamentos-deteccion-epp.pdf
+!/docs/investigacion/portada-investigacion.png
+
+# LaTeX/TexStudio
+*.tex
+*.bib
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.lof
+*.lot
+*.out
+*.run.xml
+*.synctex(busy)
+*.synctex.gz
+*.toc
+*.nav
+*.snm
+*.vrb
+*.xdv
+*.dvi

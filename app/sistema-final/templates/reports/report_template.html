@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <title>{{ report_title }}</title>
+    <style>
+        @page {
+            size: letter;
+            margin: 1.5cm;
+
+            @top-center {
+                content: "Sistema de Monitoreo EPP — Laboratorio de Industrias Alimentarias";
+                font-size: 8pt;
+                color: #64748b;
+                border-bottom: 1px solid #e2e8f0;
+                padding-bottom: 5px;
+            }
+
+            @bottom-center {
+                content: "Página " counter(page) " de " counter(pages);
+                font-size: 8pt;
+                color: #94a3b8;
+            }
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Helvetica', 'Arial', sans-serif;
+            font-size: 9pt;
+            line-height: 1.4;
+            color: #1e293b;
+        }
+
+        .header {
+            display: table;
+            width: 100%;
+            border-bottom: 3px solid #0ea5e9;
+            padding-bottom: 15px;
+            margin-bottom: 20px;
+            height: 140px;
+        }
+
+        .header-logo {
+            display: table-cell;
+            width: 35%;
+            vertical-align: middle;
+            text-align: center;
+            padding-right: 20px;
+        }
+
+        .header-logo img {
+            max-height: 140px;
+            max-width: 100%;
+            height: auto;
+            width: auto;
+            object-fit: contain;
+        }
+
+        .header-info {
+            display: table-cell;
+            width: 65%;
+            vertical-align: middle;
+            text-align: right;
+        }
+
+        .header-info h1 {
+            font-size: 18pt;
+            color: #0f172a;
+            margin-bottom: 8px;
+            line-height: 1.2;
+        }
+
+        .header-info .meta {
+            font-size: 9pt;
+            color: #64748b;
+            line-height: 1.8;
+        }
+
+        .header-info .meta strong {
+            color: #475569;
+        }
+
+        .section {
+            margin-bottom: 20px;
+            page-break-inside: avoid;
+        }
+
+        .section-title {
+            font-size: 12pt;
+            font-weight: bold;
+            color: #0f172a;
+            border-left: 4px solid #0ea5e9;
+            padding-left: 10px;
+            margin-bottom: 10px;
+        }
+
+        .norma-box {
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 10px;
+            margin-bottom: 10px;
+            page-break-inside: avoid;
+        }
+
+        .norma-box h3 {
+            font-size: 10pt;
+            color: #0f172a;
+            margin-bottom: 5px;
+        }
+
+        .norma-box p {
+            font-size: 8pt;
+            color: #475569;
+            margin: 3px 0;
+        }
+
+        .stat-grid {
+            display: table;
+            width: 100%;
+            margin-bottom: 15px;
+        }
+
+        .stat-row {
+            display: table-row;
+        }
+
+        .stat-card {
+            display: table-cell;
+            width: 25%;
+            background: #f1f5f9;
+            border-radius: 6px;
+            padding: 12px 8px;
+            text-align: center;
+            vertical-align: top;
+            border: 1px solid #e2e8f0;
+        }
+
+        .stat-card+.stat-card {
+            border-left: none;
+        }
+
+        .stat-value {
+            font-size: 18pt;
+            font-weight: bold;
+            margin: 3px 0;
+        }
+
+        .stat-label {
+            font-size: 7pt;
+            color: #64748b;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .blue { color: #0ea5e9; }
+        .green { color: #10b981; }
+        .orange { color: #f59e0b; }
+        .red { color: #ef4444; }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 12px;
+            font-size: 8pt;
+        }
+
+        table th {
+            background: #0ea5e9;
+            color: white;
+            padding: 6px 8px;
+            text-align: left;
+            font-weight: bold;
+            font-size: 8pt;
+        }
+
+        table td {
+            padding: 6px 8px;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        table tr:nth-child(even) {
+            background: #f8fafc;
+        }
+
+        .compliance-item {
+            margin-bottom: 12px;
+            page-break-inside: avoid;
+        }
+
+        .compliance-header {
+            display: table;
+            width: 100%;
+            margin-bottom: 5px;
+        }
+
+        .compliance-label {
+            display: table-cell;
+            width: 30%;
+            font-weight: bold;
+            font-size: 9pt;
+        }
+
+        .compliance-value {
+            display: table-cell;
+            width: 20%;
+            text-align: right;
+            font-weight: bold;
+        }
+
+        .compliance-bar {
+            background: #e2e8f0;
+            border-radius: 10px;
+            height: 18px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .compliance-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #10b981 0%, #0ea5e9 100%);
+            transition: width 0.3s;
+        }
+
+        .compliance-fill.high {
+            background: linear-gradient(90deg, #10b981 0%, #059669 100%);
+        }
+
+        .compliance-fill.low {
+            background: linear-gradient(90deg, #ef4444 0%, #f59e0b 100%);
+        }
+
+        .compliance-fill.medium {
+            background: linear-gradient(90deg, #f59e0b 0%, #eab308 100%);
+        }
+
+        .evidence-grid {
+            display: table;
+            width: 100%;
+            margin-top: 10px;
+        }
+
+        .evidence-row {
+            display: table-row;
+        }
+
+        .evidence-item {
+            display: table-cell;
+            width: 50%;
+            padding: 8px;
+            vertical-align: top;
+            page-break-inside: avoid;
+        }
+
+        .evidence-card {
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            padding: 8px;
+            background: #f8fafc;
+        }
+
+        .evidence-card img {
+            width: 100%;
+            height: auto;
+            border-radius: 4px;
+            margin-bottom: 6px;
+        }
+
+        .evidence-meta {
+            font-size: 7pt;
+            color: #64748b;
+            line-height: 1.4;
+        }
+
+        .evidence-meta strong {
+            color: #0f172a;
+        }
+
+        .confidence-badge {
+            display: inline-block;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 7pt;
+            font-weight: bold;
+            margin-left: 5px;
+        }
+
+        .confidence-high { background: #d1fae5; color: #065f46; }
+        .confidence-medium { background: #fef3c7; color: #92400e; }
+        .confidence-low { background: #fee2e2; color: #991b1b; }
+
+        .recommendations {
+            background: #fef3c7;
+            border-left: 4px solid #f59e0b;
+            padding: 12px;
+            margin-top: 15px;
+            page-break-inside: avoid;
+        }
+
+        .recommendations h3 {
+            font-size: 10pt;
+            color: #92400e;
+            margin-bottom: 8px;
+        }
+
+        .recommendations ul {
+            margin-left: 20px;
+            font-size: 8pt;
+            color: #78350f;
+        }
+
+        .recommendations li {
+            margin-bottom: 5px;
+        }
+
+        .footer {
+            margin-top: 25px;
+            padding-top: 12px;
+            border-top: 2px solid #cbd5e1;
+            font-size: 7pt;
+            color: #64748b;
+            text-align: center;
+        }
+
+        .footer strong {
+            color: #0f172a;
+        }
+
+        .teacher-analysis {
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            border-radius: 6px;
+            padding: 12px;
+            margin-top: 15px;
+            page-break-inside: avoid;
+        }
+
+        .teacher-analysis h3 {
+            font-size: 10pt;
+            color: #1e40af;
+            margin-bottom: 8px;
+        }
+
+        .teacher-analysis p {
+            font-size: 8pt;
+            color: #1e3a8a;
+            margin-bottom: 5px;
+        }
+
+        .risk-indicator {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 8pt;
+            font-weight: bold;
+            margin-right: 5px;
+        }
+
+        .risk-low { background: #d1fae5; color: #065f46; }
+        .risk-medium { background: #fef3c7; color: #92400e; }
+        .risk-high { background: #fee2e2; color: #991b1b; }
+    </style>
+</head>
+
+<body>
+    <div class="header">
+        <div class="header-logo">
+            {% if logo_path %}
+            <img src="{{ logo_path }}" alt="EPP Lab">
+            {% else %}
+            <div style="font-size: 24pt; font-weight: bold; color: #0ea5e9;">
+                EPP Lab
+            </div>
+            {% endif %}
+        </div>
+        <div class="header-info">
+            <h1>{{ report_title }}</h1>
+            <div class="meta">
+                <strong>Generado:</strong> {{ generated_at }}<br>
+                {% if period %}<strong>Periodo:</strong> {{ period }}<br>{% endif %}
+                {% if practice_name %}<strong>Práctica:</strong> {{ practice_name }}<br>{% endif %}
+                {% if teacher %}<strong>Docente Responsable:</strong> {{ teacher }}<br>{% endif %}
+                {% if career %}<strong>Carrera:</strong> {{ career }}{% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 class="section-title">Marco Normativo Aplicable</h2>
+        <div class="norma-box">
+            <h3>NOM-018-STPS-2015</h3>
+            <p><strong>Sistema Globalmente Armonizado para la Identificación y Comunicación de Peligros y Riesgos por
+                    Sustancias Químicas Peligrosas en los Centros de Trabajo</strong></p>
+            <p>Este reporte evalúa el cumplimiento de uso de Equipo de Protección Personal (EPP) requerido para la
+                manipulación segura de sustancias químicas en laboratorios, alineado con los criterios de prevención de
+                riesgos laborales establecidos en esta norma oficial mexicana.</p>
+        </div>
+        <div class="norma-box">
+            <h3>NOM-251-SSA1-2009</h3>
+            <p><strong>Prácticas de Higiene para el Proceso de Alimentos, Bebidas y Suplementos Alimenticios</strong>
+            </p>
+            <p>El monitoreo de EPP (cofia, bata, guantes, mascarilla, gafas) es fundamental para garantizar la inocuidad
+                en laboratorios de industrias alimentarias, cumpliendo con los requisitos de higiene personal y
+                prevención de contaminación cruzada durante prácticas académicas.</p>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 class="section-title">Resumen Ejecutivo</h2>
+        <div class="stat-grid">
+            <div class="stat-row">
+                <div class="stat-card">
+                    <div class="stat-label">Total Detecciones</div>
+                    <div class="stat-value blue">{{ total_detections }}</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Cumplimiento</div>
+                    <div class="stat-value green">{{ compliance_pct }}%</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Violaciones</div>
+                    <div class="stat-value red">{{ total_violations }}</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Alertas</div>
+                    <div class="stat-value orange">{{ total_alerts }}</div>
+                </div>
+            </div>
+        </div>
+
+        {% if risk_level %}
+        <p style="margin-top: 10px; font-size: 9pt;">
+            <strong>Nivel de Riesgo General:</strong>
+            <span class="risk-indicator risk-{% if risk_level == 'Alto' %}high{% elif risk_level == 'Medio' %}medium{% else %}low{% endif %}">{{ risk_level }}</span>
+            {% if risk_level == 'Alto' %}
+            Se requiere intervención inmediata y capacitación reforzada.
+            {% elif risk_level == 'Medio' %}
+            Se recomienda reforzamiento de protocolos y seguimiento cercano.
+            {% else %}
+            Cumplimiento satisfactorio. Mantener prácticas actuales.
+            {% endif %}
+        </p>
+        {% endif %}
+    </div>
+
+    <div class="section">
+        <h2 class="section-title">Cumplimiento por Categoría de EPP</h2>
+
+        {% for cat in categories %}
+        <div class="compliance-item">
+            <div class="compliance-header">
+                <div class="compliance-label">{{ cat.label }}</div>
+                <div class="compliance-value {{ 'red' if cat.compliance < 60 else 'orange' if cat.compliance < 80 else 'green' }}">
+                    {{ cat.compliance }}%
+                </div>
+            </div>
+            <div class="compliance-bar">
+                <div class="compliance-fill {{ 'low' if cat.compliance < 60 else 'medium' if cat.compliance < 80 else 'high' }}"
+                    style="width: {{ cat.compliance }}%;"></div>
+            </div>
+            <p style="font-size: 7pt; color: #64748b; margin-top: 3px;">
+                <strong>{{ cat.positive_count }}</strong> usos correctos |
+                <strong>{{ cat.negative_count }}</strong> ausencias detectadas |
+                Confianza promedio: <strong>{{ cat.avg_confidence }}%</strong>
+            </p>
+        </div>
+        {% endfor %}
+    </div>
+
+    {% if evidence_images %}
+    <div class="section">
+        <h2 class="section-title">Evidencia Visual del Entorno (Con Probabilidades de Detección)</h2>
+        <div class="evidence-grid">
+            {% for i in range(0, evidence_images|length, 2) %}
+            <div class="evidence-row">
+                {% for img in evidence_images[i:i+2] %}
+                <div class="evidence-item">
+                    <div class="evidence-card">
+                        <img src="{{ img.path }}" alt="Evidencia de detección">
+                        <div class="evidence-meta">
+                            <strong>{{ img.timestamp }}</strong><br>
+                            <strong>Detecciones:</strong> {{ img.detections_count }}<br>
+                            {% if img.top_detections %}
+                            <strong>Principales hallazgos:</strong><br>
+                            {% for det in img.top_detections[:3] %}
+                            • {{ det.class_name|replace('_', ' ')|title }}
+                            <span class="confidence-badge confidence-{{ 'high' if det.confidence > 0.8 else 'medium' if det.confidence > 0.6 else 'low' }}">
+                                {{ "%.0f"|format(det.confidence * 100) }}%
+                            </span><br>
+                            {% endfor %}
+                            {% endif %}
+                            {% if img.violations_count > 0 %}
+                            <span style="color: #ef4444; font-weight: bold;">
+                                ⚠ {{ img.violations_count }} violación(es) detectada(s)
+                            </span>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="section">
+        <h2 class="section-title">Registro Detallado de Incidencias</h2>
+        {% if violations_detail %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Hora</th>
+                    <th>Tipo de Violación</th>
+                    <th>Confianza</th>
+                    <th>Persona ID</th>
+                    <th>Severidad</th>
+                    <th>Acción Recomendada</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for v in violations_detail[:30] %}
+                <tr>
+                    <td>{{ v.timestamp }}</td>
+                    <td>{{ v.class_name|replace('_', ' ')|upper }}</td>
+                    <td>{{ "%.1f"|format(v.confidence * 100) }}%</td>
+                    <td>{{ v.person_id or 'N/A' }}</td>
+                    <td>
+                        <span class="risk-indicator risk-{{ 'high' if v.confidence > 0.8 else 'medium' }}">
+                            {{ 'Alta' if v.confidence > 0.8 else 'Media' }}
+                        </span>
+                    </td>
+                    <td style="font-size: 7pt;">{{ v.recommendation }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% if violations_detail|length > 30 %}
+        <p style="font-size: 8pt; color: #64748b; font-style: italic;">
+            Mostrando 30 de {{ violations_detail|length }} incidencias. Consulte la base de datos para el registro
+            completo.
+        </p>
+        {% endif %}
+        {% else %}
+        <p style="color: #10b981; font-weight: bold; text-align: center; padding: 20px;">
+            ✓ No se detectaron violaciones durante el periodo analizado. Cumplimiento ejemplar.
+        </p>
+        {% endif %}
+    </div>
+
+    {% if hourly_data %}
+    <div class="section">
+        <h2 class="section-title">Distribución Horaria de Detecciones y Violaciones</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Hora</th>
+                    <th>Detecciones</th>
+                    <th>Violaciones</th>
+                    <th>Cumplimiento</th>
+                    <th>Tendencia</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for h in hourly_data %}
+                <tr>
+                    <td>{{ h.hour }}</td>
+                    <td>{{ h.detections }}</td>
+                    <td>{{ h.violations }}</td>
+                    <td>
+                        {% if h.detections > 0 %}
+                        {{ "%.1f"|format(((h.detections - h.violations) / h.detections) * 100) }}%
+                        {% else %}
+                        0%
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if h.detections > 0 %}
+                        {% set compliance_hour = ((h.detections - h.violations) / h.detections) * 100 %}
+                        {% if compliance_hour >= 90 %}
+                        <span class="risk-indicator risk-low">Óptimo</span>
+                        {% elif compliance_hour >= 70 %}
+                        <span class="risk-indicator risk-medium">Aceptable</span>
+                        {% else %}
+                        <span class="risk-indicator risk-high">Crítico</span>
+                        {% endif %}
+                        {% else %}
+                        <span style="color: #94a3b8;">Sin datos</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if practice_name or teacher %}
+    <div class="section">
+        <h2 class="section-title">Análisis para Docentes y Encargados de Laboratorio</h2>
+
+        <div class="teacher-analysis">
+            <h3>📊 Observaciones para el Docente</h3>
+            {% if compliance_pct >= 90 %}
+            <p><strong>✓ Excelente desempeño:</strong> Los estudiantes demostraron un alto nivel de cumplimiento con los
+                protocolos de seguridad. Se recomienda mantener las prácticas actuales de supervisión.</p>
+            {% elif compliance_pct >= 70 %}
+            <p><strong>⚠ Desempeño aceptable con áreas de mejora:</strong> Se observó cumplimiento general, pero hay
+                categorías específicas que requieren reforzamiento antes de la próxima práctica.</p>
+            {% else %}
+            <p><strong>✗ Requiere intervención:</strong> El nivel de cumplimiento está por debajo del estándar esperado.
+                Se recomienda capacitación adicional y supervisión más estrecha.</p>
+            {% endif %}
+
+            {% if categories %}
+            <p style="margin-top: 8px;"><strong>Áreas críticas identificadas:</strong></p>
+            <ul style="margin-left: 20px; font-size: 8pt;">
+                {% for cat in categories if cat.compliance < 80 %} 
+                <li><strong>{{ cat.label }}:</strong> {{ cat.compliance }}% de cumplimiento. Se sugiere revisar procedimientos de uso y disponibilidad de equipo.</li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </div>
+
+        <div class="teacher-analysis" style="background: #fef3c7; border-color: #fcd34d; margin-top: 10px;">
+            <h3 style="color: #92400e;">🔍 Observaciones para el Encargado de Laboratorio</h3>
+            <p><strong>Inventario y disponibilidad:</strong> Verificar que exista suficiente stock de EPP en las tallas
+                adecuadas para todos los estudiantes.</p>
+            <p><strong>Condiciones del equipo:</strong> Revisar el estado físico del EPP (guantes sin perforaciones,
+                gafas sin rayaduras, batas limpias).</p>
+            <p><strong>Señalización:</strong> Asegurar que los carteles de uso obligatorio de EPP sean visibles en todas
+                las estaciones de trabajo.</p>
+            {% if total_violations > 10 %}
+            <p style="color: #991b1b; font-weight: bold; margin-top: 8px;">
+                ⚠ Alto número de violaciones ({{ total_violations }}). Se recomienda reunión de coordinación con
+                docentes para establecer plan de acción.
+            </p>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="section">
+        <h2 class="section-title">Recomendaciones y Acciones Correctivas</h2>
+        <div class="recommendations">
+            <h3>Para Docentes</h3>
+            <ul>
+                <li>Implementar <strong>checklist de verificación de EPP</strong> antes de iniciar cada práctica (5
+                    minutos).</li>
+                <li>Realizar <strong>demostraciones prácticas</strong> del uso correcto de cada elemento de protección.
+                </li>
+                <li>Establecer <strong>consecuencias claras</strong> por incumplimiento (no participación en práctica,
+                    reporte académico).</li>
+                <li>Incluir <strong>evaluación de seguridad</strong> como parte de la calificación de la práctica
+                    (10-15%).</li>
+                <li>Documentar incidencias recurrentes para seguimiento con coordinación académica.</li>
+            </ul>
+        </div>
+
+        <div class="recommendations" style="background: #dbeafe; border-color: #3b82f6; margin-top: 10px;">
+            <h3 style="color: #1e40af;">Para Encargados de Laboratorio</h3>
+            <ul style="color: #1e3a8a;">
+                <li>Reforzar el uso de <strong>cofia</strong> en áreas de manipulación de alimentos (NOM-251-SSA1-2009).
+                </li>
+                <li>Verificar que todos los estudiantes usen <strong>gafas de seguridad</strong> al manipular sustancias
+                    químicas (NOM-018-STPS-2015).</li>
+                <li>Mantener <strong>registro actualizado</strong> de inventario de EPP y solicitar reposición
+                    anticipada.</li>
+                <li>Realizar <strong>capacitaciones periódicas</strong> sobre la importancia del uso correcto de EPP.
+                </li>
+                <li>Instalar <strong>espejos de verificación</strong> en la entrada del laboratorio para auto-chequeo.
+                </li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="footer">
+        <p><strong>Sistema de Detección Inteligente de EPP</strong></p>
+        <p>Laboratorio de Industrias Alimentarias — Modelo YOLO (personas + EPP)</p>
+        <p>Este reporte fue generado automáticamente y cumple con NOM-018-STPS-2015 y NOM-251-SSA1-2009.</p>
+    </div>
+</body>
+
+</html>

@@ -10,12 +10,13 @@ abstract: >-
   cámara local o nodo Raspberry Pi.
 type: software
 authors:
+  - name: "Equipo EPP Lab"
   - name: "jeduardomr"
     website: "https://github.com/jeduardomr"
-license: CC-BY-NC-ND-4.0
+license: AGPL-3.0
 repository-code: "https://github.com/jeduardomr/deteccion-epp-laboratorios"
 url: "https://github.com/jeduardomr/deteccion-epp-laboratorios"
-date-released: 2026-10-11
+date-released: 2026-12-16
 keywords:
   - detección de equipos de protección personal
   - EPP

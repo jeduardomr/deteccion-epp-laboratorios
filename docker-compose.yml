@@ -5,15 +5,15 @@ services:
     restart: unless-stopped
     environment:
       TZ: America/Mexico_City
-      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?define MARIADB_ROOT_PASSWORD en .env}
       MARIADB_DATABASE:      ${MARIADB_NAME}
       MARIADB_USER:          ${MARIADB_USER}
-      MARIADB_PASSWORD:      ${MARIADB_PASSWORD}
+      MARIADB_PASSWORD:      ${MARIADB_PASSWORD:?define MARIADB_PASSWORD en .env}
     volumes:
       - db_data:/var/lib/mysql
       - ./app/db/init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"
     networks:
       - epp-network
     healthcheck:
@@ -24,7 +24,7 @@ services:
       start_period: 30s
 
   backend:
-    build: ./app/backend
+    build: ./app/sistema-final
     container_name: epp-backend
     restart: unless-stopped
     environment:
@@ -32,21 +32,21 @@ services:
       DB_HOST:     db
       DB_PORT:     ${MARIADB_PORT}
       DB_USER:     ${MARIADB_USER}
-      DB_PASSWORD: ${MARIADB_PASSWORD}
+      DB_PASSWORD: ${MARIADB_PASSWORD:?define MARIADB_PASSWORD en .env}
       DB_NAME:     ${MARIADB_NAME}
       FLASK_ENV:   ${FLASK_ENV}
-      API_TOKEN:   ${API_TOKEN}
+      API_TOKEN:   ${API_TOKEN:?define API_TOKEN en .env}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
       ICAL_CALENDAR_URL:     ${ICAL_CALENDAR_URL}
       FFMPEG_UDP_DEST:       ${FFMPEG_UDP_DEST}
       DEFAULT_CAMERA_SOURCE: ${DEFAULT_CAMERA_SOURCE}
     volumes:
-      - ./app/backend/templates:/app/templates
-      - ./app/backend/static:/app/static
-      - ./app/backend/models:/app/models
-      - ./app/backend/app.py:/app/app.py
-      - ./app/backend/static/uploads:/app/static/uploads
-      - ./app/backend/static/outputs:/app/static/outputs
+      - ./app/sistema-final/templates:/app/templates
+      - ./app/sistema-final/static:/app/static
+      - ./app/sistema-final/models:/app/models
+      - ./app/sistema-final/app.py:/app/app.py
+      - ./app/sistema-final/static/uploads:/app/static/uploads
+      - ./app/sistema-final/static/outputs:/app/static/outputs
     ports:
       - "5000:5000"
       - "5000:5000/udp"
@@ -63,16 +63,17 @@ services:
       retries: 5
       start_period: 60s
 
-  frontend:
+  app-interna:
     profiles: ["app-interna"]
-    build: ./app/frontend
-    container_name: epp-frontend
+    build: ./app/app-interna
+    container_name: epp-app-interna
     environment:
       TZ: America/Mexico_City
       API_URL: http://backend:5000
+      BASE_OUTPUT: /workspaces/deteccioneppalimentarias/data/raw/lab_alimentos
     volumes:
-      - ./app/backend/models:/app/models
-      - ./app/frontend/dashboard_captura.py:/app/dashboard_captura.py
+      - ./app/sistema-final/models:/app/models
+      - ./app/app-interna/dashboard_captura.py:/app/dashboard_captura.py
       - ./data:/workspaces/deteccioneppalimentarias/data
       - ./notebooks:/workspaces/deteccioneppalimentarias/notebooks
     working_dir: /app

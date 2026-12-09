@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bases y fundamentos del sistema de detección de EPP — EPP Lab</title>
+  <meta name="description" content="Documento técnico de investigación: estado del arte, marco normativo y decisiones de arquitectura para la detección de EPP en laboratorios de la industria alimentaria.">
+  <meta property="og:title" content="Bases y fundamentos del sistema de detección de EPP">
+  <meta property="og:description" content="Estado del arte, marco normativo y decisiones de arquitectura para laboratorios de la industria alimentaria.">
+  <meta property="og:type" content="website">
+  <style>
+    :root {
+      --bg: #070a12;
+      --panel: #0e1420;
+      --panel-2: #111a2a;
+      --text: #e8eef7;
+      --muted: #a9b7cc;
+      --accent: #00e5a0;
+      --accent-2: #38bdf8;
+      --border: #223047;
+      --radius: 14px;
+      --space: 0.25rem;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+    }
+    a { color: var(--accent); }
+    a:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .wrap { width: min(1120px, calc(100% - 2rem)); margin-inline: auto; }
+
+    .topbar { border-bottom: 1px solid var(--border); }
+    .topbar .wrap {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: calc(var(--space) * 4); padding-block: calc(var(--space) * 3);
+      flex-wrap: wrap;
+    }
+    .brand { color: var(--text); text-decoration: none; font-weight: 700; letter-spacing: .04em; }
+    .brand span { color: var(--accent); }
+    nav ul { display: flex; gap: calc(var(--space) * 5); margin: 0; padding: 0; list-style: none; flex-wrap: wrap; }
+    nav a { color: var(--muted); text-decoration: none; font-size: .95rem; }
+    nav a:hover { color: var(--text); }
+
+    .hero {
+      display: grid; grid-template-columns: 1.15fr .85fr; gap: calc(var(--space) * 10);
+      align-items: center; padding-block: calc(var(--space) * 12);
+    }
+    .eyebrow { color: var(--accent); font-size: .85rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 calc(var(--space) * 3); }
+    h1 { font-size: clamp(1.9rem, 4.5vw, 3rem); line-height: 1.15; margin: 0 0 calc(var(--space) * 4); }
+    .lede { color: var(--muted); font-size: 1.12rem; margin: 0 0 calc(var(--space) * 5); max-width: 36rem; }
+    .meta { display: flex; flex-wrap: wrap; gap: calc(var(--space) * 2); margin: 0 0 calc(var(--space) * 6); padding: 0; list-style: none; }
+    .meta li { border: 1px solid var(--border); border-radius: 999px; padding: calc(var(--space) * 1) calc(var(--space) * 3); color: var(--muted); font-size: .88rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: calc(var(--space) * 3); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+      padding: calc(var(--space) * 2) calc(var(--space) * 5); border-radius: 10px;
+      border: 1px solid var(--border); font-weight: 650; text-decoration: none;
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #03251b; }
+    .btn-primary:hover { background: #2bf0b4; }
+    .btn-ghost { color: var(--text); background: transparent; }
+    .btn-ghost:hover { border-color: var(--accent-2); }
+
+    figure.cover { margin: 0; }
+    figure.cover img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+    figure.cover figcaption { color: var(--muted); font-size: .9rem; text-align: center; margin-top: calc(var(--space) * 3); }
+
+    section { padding-block: calc(var(--space) * 8); border-top: 1px solid var(--border); }
+    h2 { font-size: 1.55rem; margin: 0 0 calc(var(--space) * 3); }
+    .section-lede { color: var(--muted); margin: 0 0 calc(var(--space) * 6); max-width: 44rem; }
+
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--space) * 4); margin: 0; padding: 0; list-style: none; }
+    .cards li { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: calc(var(--space) * 5); }
+    .cards h3 { margin: 0 0 calc(var(--space) * 2); font-size: 1.05rem; color: var(--accent); }
+    .cards p { margin: 0; color: var(--muted); }
+
+    dl.ficha {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: calc(var(--space) * 4) calc(var(--space) * 8);
+      margin: 0; background: var(--panel); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: calc(var(--space) * 6);
+    }
+    dl.ficha dt { color: var(--muted); font-size: .85rem; letter-spacing: .05em; text-transform: uppercase; }
+    dl.ficha dd { margin: calc(var(--space) * 1) 0 0; }
+
+    .viewer { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--panel-2); }
+    .viewer iframe { display: block; width: 100%; height: min(82vh, 920px); min-height: 540px; border: 0; }
+    .viewer-fallback { color: var(--muted); margin-top: calc(var(--space) * 3); }
+
+    footer.site { border-top: 1px solid var(--border); padding-block: calc(var(--space) * 6) calc(var(--space) * 8); color: var(--muted); font-size: .92rem; }
+    footer.site .wrap { display: grid; gap: calc(var(--space) * 2); }
+    footer.site p { margin: 0; }
+
+    @media (max-width: 860px) {
+      .hero { grid-template-columns: 1fr; padding-block: calc(var(--space) * 8); }
+      .cards, dl.ficha { grid-template-columns: 1fr; }
+      .viewer iframe { min-height: 68vh; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="./">EPP <span>LAB</span></a>
+      <nav aria-label="Navegación principal">
+        <ul>
+          <li><a href="#documento">Documento</a></li>
+          <li><a href="#ficha">Ficha</a></li>
+          <li><a href="https://github.com/jeduardomr/deteccion-epp-laboratorios">Repositorio</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap">
+      <div class="hero">
+        <div>
+          <p class="eyebrow">Documento técnico · Investigación aplicada</p>
+          <h1>Bases y fundamentos del sistema de detección de EPP</h1>
+          <p class="lede">Estado del arte, marco normativo y decisiones de arquitectura para laboratorios de la industria alimentaria.</p>
+          <ul class="meta" aria-label="Datos del documento">
+            <li>Versión 1.1</li>
+            <li>Mayo de 2026</li>
+            <li>31 páginas</li>
+            <li>PDF · 467 KB</li>
+            <li>Español</li>
+          </ul>
+          <div class="actions">
+            <a class="btn btn-primary" href="#documento">Leer el documento</a>
+            <a class="btn btn-ghost" href="investigacion/bases-y-fundamentos-deteccion-epp.pdf" download>Descargar PDF</a>
+          </div>
+        </div>
+        <figure class="cover">
+          <a href="investigacion/bases-y-fundamentos-deteccion-epp.pdf" aria-label="Abrir el PDF de la investigación">
+            <img src="investigacion/portada-investigacion.png" alt="Portada del documento Bases y fundamentos del sistema de detección de EPP" width="620" height="876">
+          </a>
+          <figcaption>Portada del documento · Versión 1.1</figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <section aria-labelledby="alcance-title">
+      <div class="wrap">
+        <h2 id="alcance-title">Qué cubre</h2>
+        <p class="section-lede">El documento sustenta el estudio preliminar de viabilidad del sistema de detección de EPP: personas, equipos de protección personal y operación en laboratorios alimentarios.</p>
+        <ul class="cards">
+          <li>
+            <h3>Estado del arte</h3>
+            <p>Visión por computadora y detección YOLO aplicadas al uso correcto de EPP en tiempo real.</p>
+          </li>
+          <li>
+            <h3>Marco normativo</h3>
+            <p>Referencias de higiene y seguridad para laboratorios de la industria alimentaria, como NOM-018-STPS-2015 y NOM-251-SSA1-2009.</p>
+          </li>
+          <li>
+            <h3>Arquitectura</h3>
+            <p>Decisiones del sistema Flask + MariaDB + YOLO, sus perfiles de ejecución y las limitaciones declaradas del estudio.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="ficha" aria-labelledby="ficha-title">
+      <div class="wrap">
+        <h2 id="ficha-title">Ficha del documento</h2>
+        <dl class="ficha">
+          <div>
+            <dt>Título</dt>
+            <dd>Bases y fundamentos del sistema de detección de EPP</dd>
+          </div>
+          <div>
+            <dt>Autor</dt>
+            <dd>jeduardomr</dd>
+          </div>
+          <div>
+            <dt>Proyecto</dt>
+            <dd>EPP Lab — estudio preliminar de viabilidad</dd>
+          </div>
+          <div>
+            <dt>Fecha · Versión</dt>
+            <dd>Mayo de 2026 · 1.1</dd>
+          </div>
+          <div>
+            <dt>Formato</dt>
+            <dd>PDF · 31 páginas · 467 KB</dd>
+          </div>
+          <div>
+            <dt>Licencia del documento</dt>
+            <dd><a href="https://creativecommons.org/licenses/by-nc-nd/4.0/deed.es">CC BY-NC-ND 4.0</a></dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="documento" aria-labelledby="documento-title">
+      <div class="wrap">
+        <h2 id="documento-title">Leer en línea</h2>
+        <p class="section-lede">Puedes leer el documento completo aquí mismo o descargarlo para consultarlo sin conexión.</p>
+        <div class="viewer">
+          <iframe src="investigacion/bases-y-fundamentos-deteccion-epp.pdf" title="Bases y fundamentos del sistema de detección de EPP (PDF, 31 páginas)" loading="lazy"></iframe>
+        </div>
+        <p class="viewer-fallback">Si el visor no carga en tu navegador, <a href="investigacion/bases-y-fundamentos-deteccion-epp.pdf">abre el PDF directamente</a> o <a href="investigacion/bases-y-fundamentos-deteccion-epp.pdf" download>descárgalo (467 KB)</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site">
+    <div class="wrap">
+      <p><strong>EPP Lab</strong> · SafeVision EPP — Critical Vision · Smart AI Visual Systems</p>
+      <p>El documento se distribuye bajo <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/deed.es">CC BY-NC-ND 4.0</a>. El código del repositorio es <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0</a>; los pesos de los modelos YOLO no se distribuyen.</p>
+      <p><a href="https://github.com/jeduardomr/deteccion-epp-laboratorios">github.com/jeduardomr/deteccion-epp-laboratorios</a></p>
+    </div>
+  </footer>
+</body>
+</html>

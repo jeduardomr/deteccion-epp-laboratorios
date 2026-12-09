@@ -5,8 +5,10 @@
 
 ## Contexto
 
-Las dependencias están fijadas en `app/backend/requirements.txt` y
-`app/frontend/requirements.txt`, más imágenes de Docker. No hay tests, CI ni
+Las dependencias usan pisos mínimos (`>=`, sin lockfile) en
+`app/sistema-final/requirements.txt` y `app/app-interna/requirements.txt`, más
+imágenes de Docker. `numpy` lleva además techo `<2` en el sistema final por el
+ABI descrito en la decisión. No hay tests, CI ni
 linters: la verificación es manual (`docker compose up --build`,
 `/api/stats` y las páginas del panel).
 
@@ -38,4 +40,8 @@ CVEs sin abrir PRs ni ramas.
 - Las versiones quedan congeladas: son parte de las condiciones del experimento.
 - Ante una alerta de seguridad se actualiza **un** paquete, se reconstruye la
   imagen y se verifica a mano.
-- Antes de publicar el repositorio: `pip-audit -r app/backend/requirements.txt`.
+- En diciembre de 2026 se revisaron los pins contra OSV: se actualizaron Flask,
+  Flask-CORS, Jinja2, requests, Pillow, PyMySQL, python-dotenv y WeasyPrint, y
+  se eliminó `reportlab` (no se usaba). `numpy`, `opencv-python-headless`,
+  `ultralytics` y `matplotlib` se mantienen en las versiones del experimento.
+- Antes de publicar el repositorio: `pip-audit -r app/sistema-final/requirements.txt`.
